@@ -108,25 +108,25 @@ Step 4 は、クリップスタンプに合わせた印影の画像を `stamp-im
 ### 手順 1. ツールを取り出す（GitHub からクローン）
 
 リポジトリは公開（https://github.com/ConniConni/nohin_assist）なので、GitHub へのログインは要らない。
-試す版はタグで指定する（例: `v0.4.0`）。
+試す版はタグで指定する（例: `v0.4.1`）。
 
 | 操作 | 期待結果 |
 | ---- | -------- |
 | `git --version` | `git version 2.…` が表示される。表示されない場合は Git for Windows が必要（社内で許可されているか確認する） |
-| `git clone --branch v0.4.0 https://github.com/ConniConni/nohin_assist.git C:\tools\nohin` | `C:\tools\nohin\` ができ、中に `nohin\`、`bin\`、`tests\`、`README.md` などがある。英語で「detached HEAD」の注意が出るが、決まった版を開いているという意味で問題ない |
-| `cd /d C:\tools\nohin` → `py -m nohin --help` | `usage: nohin …` の下に `納品サポートツール v0.4.0` と表示される |
+| `git clone --branch v0.4.1 https://github.com/ConniConni/nohin_assist.git C:\tools\nohin` | `C:\tools\nohin\` ができ、中に `nohin\`、`bin\`、`tests\`、`README.md` などがある。英語で「detached HEAD」の注意が出るが、決まった版を開いているという意味で問題ない |
+| `cd /d C:\tools\nohin` → `py -m nohin --help` | `usage: nohin …` の下に `納品サポートツール v0.4.1` と表示される |
 
 - パスが長くなりすぎないよう、`C:\tools\` などの浅い場所に取り出す。
 - 会社 PC ではコミット・push をしない。試行の結果はメモで持ち帰る（社内の情報が混ざらないようにするため）。
 - プロキシのエラーで取り出せない場合は、`git config --global http.proxy http://<社内プロキシ>:<ポート>` を設定してから再実行する。
 - Git が使えない場合は、GitHub のページでタグを選び「Code」→「Download ZIP」で取り出して、浅い場所に展開してもよい。
 
-**修正版に入れ替えるとき**（例: `v0.4.1`）。`config.toml`・`delivery.toml`・`work\` は Git の管理外なので、入れ替えても消えない。
+**修正版に入れ替えるとき**（例: `v0.4.2`）。`config.toml`・`delivery.toml`・`work\` は Git の管理外なので、入れ替えても消えない。
 
 ```
 cd /d C:\tools\nohin
 git fetch --tags
-git checkout v0.4.1
+git checkout v0.4.2
 ```
 
 ### 手順 2. Python とライブラリを確認する
@@ -330,7 +330,8 @@ v0.1.1 で作った `config.toml`・管理表をそのまま使うと、レビ�
 | フォント | `bin\stamp-image.bat` の表示を見る | `フォント: MS PGothic` と出る（`ほかのフォントで描きました` と出ない） |
 | 大きさ・線 | PNG を 40pt（1.41 cm）で貼り、クリップスタンプの印と並べる | 円の直径と線の太さが同じに見える。線がかすれたり太すぎたりしない |
 | 文字 | 同じ日付・名前・所属で比べる | 所属 4pt・日付 6pt・名前 11pt の大きさと、上中下の位置がほぼ同じ |
-| 区切り線 | 並べて比べる | 区切り線の位置（日付の上下）が同じに見える。違えば `[stamp_image]` の `gap` を直す |
+| 区切り線（仮の値） | 並べて比べる | 区切り線の位置（日付の上下）が同じに見える。今の `gap = 0.8`（日付の文字と区切り線の間、pt）は仮の値なので、違えばどれくらい違うかをメモする |
+| 左右の余白（仮の値） | 長い名前・所属で作ったものを、クリップスタンプで同じ文字を押したものと並べる | 文字が円に近づく度合いが同じに見える。今の `margin = 0.6`（文字と円の左右の間、pt）は仮の値なので、違えばメモする |
 | はみ出し | 長い名前・所属で作る | 文字が円からはみ出さず、その段だけ小さくなる |
 | 色 | 並べて比べる | 朱色がほぼ同じ。違えば `[stamp_image]` の `color` を直す |
 | 日付の書き方 | クリップスタンプの日付と比べる | `26/11/30` の形が同じ。違えば `date_format` を直す |
@@ -483,6 +484,7 @@ Excel のファイルには何もしない（捺印欄に貼るところは、�
 - 名前は `[stamp]` の `handler`、所属は `department`、日付は今日。コマンドで `py -m nohin stamp-image --name 山田 --dept 開発部 --date 2026-11-30 -o 印影.png` のように指定もできる。
 - 大きさや色・フォントは `config.toml` の `[stamp_image]` で変えられる。
 - 0.25pt の線がつぶれないよう、1200dpi（667×667 画素）で描く。Excel に貼るときは 40pt（1.41 cm）にする。
+- 区切り線の位置（`gap = 0.8`）と左右の余白（`margin = 0.6`）は、クリップスタンプと見比べる前の仮の値。会社 PC で並べて確かめ、違えば `[stamp_image]` で直す。
 
 ### 7. 進捗・完了を確認する
 
