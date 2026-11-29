@@ -157,7 +157,7 @@ def make_demo(out: Path) -> Path:
 
     shutil.copy(ROOT / "config.example.toml", out / "config.toml")
     (out / "delivery.toml").write_text(
-        '[delivery]\nname = "デモ納品"\nwork_dir = "work"\ndest_root = "dest"\n\n'
+        '[delivery]\nname = "デモ納品"\nwork_dir = "work"\ndest_root = "dest"\nteams_root = "teams"\n\n'
         '[[projects]]\nname = "案件A"\nroot = "src/案件A"\n\n'
         '[[projects]]\nname = "案件B"\nroot = "src/案件B"\nprocesses = ["030", "040"]\n\n'
         '[[projects]]\nname = "案件C"\nroot = "src/案件C"\nprocesses = ["060", "070", "080", "090"]\n',
