@@ -2,6 +2,7 @@ import contextlib
 import io
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -9,9 +10,8 @@ from openpyxl import Workbook
 
 from nohin.cli import main
 from nohin.config import ReviewTableConfig
-from nohin.review_table import (ROW_NO_FINDING_MARK, ROW_NOT_REQUIRED, ROW_REQUIRED, ROW_STRAY, list_drawings,
-                                range_label, read_review_table)
-from tests.dummy import COMPLETE, write_review_record
+from nohin.review_table import ROW_FINDING, ROW_NO_FINDING_MARK, ROW_STRAY, list_drawings, range_label, read_review_table
+from tests.dummy import COMPLETE, IN_ACTION, Finding, write_review_record
 
 CFG = ReviewTableConfig()
 
@@ -37,37 +37,72 @@ class ReviewTableTest(unittest.TestCase):
     def test_complete(self):
         res = read_review_table(self.make(), CFG)
         self.assertTrue(res.readable and res.has_table)
-        self.assertEqual([r.kind for r in res.rows], [ROW_REQUIRED, ROW_REQUIRED])  # 「-」だけの行と備考は数えない
+        self.assertEqual(res.sheet, "レビュー記録")
+        self.assertEqual((res.header_row, res.data_start), (18, 20))  # 2段の見出し
+        self.assertEqual([r.kind for r in res.rows], [ROW_FINDING, ROW_FINDING])  # No. だけの行と備考は数えない
         self.assertTrue(res.action_done)
-        self.assertEqual(res.latest_date, date(2026, 11, 20))
-        self.assertEqual(len(res.approvals), 1)
-        self.assertEqual(range_label(res.approvals[0][1]), "H3:H4")
-        self.assertEqual(res.columns["date"], 7)  # 処置欄より右の「日付」（左の指摘日ではない）
+        self.assertEqual(res.approval_date, date(2026, 11, 20))
+        self.assertEqual([range_label(b) for _, b in res.approvals], ["BY4:CB6"])
+        first = res.rows[0]
+        self.assertTrue(first.change.ready and first.confirm.ready)
+        self.assertEqual((first.change.date, first.confirm.date), (date(2026, 11, 10), date(2026, 11, 18)))
+        self.assertEqual((range_label(first.change.range), range_label(first.confirm.range)), ("BB20:BE20", "BY20:CB20"))
 
-    def test_header_follows_row_shift_and_merge(self):
-        res = read_review_table(self.make(extra_upper_rows=5, header_merged=True), CFG)
-        base = read_review_table(write_review_record(self.dir / "b.xlsx"), CFG)
-        self.assertEqual(res.header_row, base.header_row + 5)
-        self.assertEqual(res.data_start, res.header_row + 2)
-        self.assertEqual(len(res.findings), 2)
+    def test_header_follows_row_shift(self):
+        many = COMPLETE + [Finding("C"), Finding("D")]  # 様式の3行より多い
+        res = read_review_table(self.make(many, extra_upper_rows=4), CFG)
+        self.assertEqual((res.header_row, res.data_start), (22, 24))
+        self.assertEqual(len(res.findings), 4)
 
-    def test_row_kinds(self):
-        rows = [("指摘なし", "", None, ""), ("A", "直した", date(2026, 11, 1), ""), ("B", "", None, "－"),
-                ("C", "回答", None, "-"), ("", "処置だけ", None, ""), ("D", "直した", "未定", "")]
-        res = read_review_table(self.make(rows), CFG)
-        self.assertEqual([r.kind for r in res.rows],
-                         [ROW_NO_FINDING_MARK, ROW_REQUIRED, ROW_NOT_REQUIRED, ROW_NOT_REQUIRED, ROW_STRAY, ROW_REQUIRED])
-        self.assertEqual([r.no for r in res.missing_dates()], ["6"])
+    def test_slots_follow_columns_to_the_left(self):
+        res = read_review_table(self.make([IN_ACTION, Finding("X", target="", result="", person="", done="")]), CFG)
+        a, b = res.findings
+        self.assertTrue(a.change.ready)                      # 変更対象まで記入済み
+        self.assertEqual(a.confirm.missing, ["変更結果", "担当", "完了日"])
+        self.assertEqual(b.change.missing, ["変更対象"])
         self.assertFalse(res.action_done)
-        self.assertEqual(len(res.strays), 1)
+        self.assertIsNone(res.approval_date)                 # 完了していないので承認欄は押せない
+        self.assertEqual(res.latest_date, None)
 
-    def test_not_required_rows_do_not_block(self):
-        res = read_review_table(self.make([COMPLETE[0], ("質問", "", None, "－")]), CFG)
+    def test_hyphen_marks_and_fills(self):
+        rows = [Finding("質問", target="-", change_mark="－"),
+                Finding("確認", change="-", target="-", change_mark="-", result="-", confirm_mark="-")]
+        res = read_review_table(self.make(rows), CFG)
+        a, b = res.findings
+        self.assertFalse(a.change.required)
+        self.assertTrue(a.confirm.ready)
+        self.assertTrue(not b.change.required and not b.confirm.required)
         self.assertTrue(res.action_done)
-        self.assertEqual(len(res.findings), 2)
 
-    def test_no_table_and_no_approval(self):
+    def test_optional_labels(self):
+        res = read_review_table(self.make([Finding("A", due="")]), CFG)
+        self.assertEqual(res.findings[0].change.missing, ["期限"])
+        cfg = replace(CFG, optional_labels=("期限",))
+        self.assertTrue(read_review_table(self.make([Finding("A", due="")]), cfg).findings[0].change.ready)
+
+    def test_row_kinds_and_bad_dates(self):
+        rows = [Finding("指摘事項なし", finding_date="", change="", target="", result="", person="", done=""),
+                Finding("A", done="11/20"), replace(COMPLETE[0], finding="")]
+        res = read_review_table(self.make(rows), CFG)
+        self.assertEqual([r.kind for r in res.rows], [ROW_NO_FINDING_MARK, ROW_FINDING, ROW_STRAY])
+        self.assertEqual([(r.no, s.date_label) for r, s in res.bad_dates()], [("2", "完了日")])
+        self.assertEqual(len(res.strays), 1)
+        self.assertFalse(res.action_done)
+
+    def test_no_findings(self):
+        res = read_review_table(self.make([]), CFG)
+        self.assertTrue(res.has_table)
+        self.assertEqual(res.findings, [])
+        self.assertIsNone(res.approval_date)
+
+    def test_fmt_sheet_is_not_read(self):
+        # 「レビュー記録」に表がなければ、同じ見出しの FMT シートがあっても「表なし」
         self.assertFalse(read_review_table(self.make(with_table=False), CFG).has_table)
+        # 名前の合うシートがなければ先頭から探す
+        res = read_review_table(self.make(sheet_title="Sheet1"), CFG)
+        self.assertEqual((res.sheet, len(res.findings)), ("Sheet1", 2))
+
+    def test_no_approval(self):
         self.assertEqual(read_review_table(self.make(with_approval=False), CFG).approvals, [])
 
     def test_unreadable(self):
@@ -76,27 +111,49 @@ class ReviewTableTest(unittest.TestCase):
         self.assertFalse(read_review_table(bad, CFG).readable)
         self.assertFalse(read_review_table(self.dir / "old.xls", CFG).readable)
 
-    def test_custom_labels(self):
+    def test_single_row_header_and_custom_labels(self):
         wb = Workbook()
         ws = wb.active
-        ws["B2"] = "承認"
-        for c, t in enumerate(["指摘内容", "処置内容", "処置日", "自社印"], start=1):
+        ws["A2"] = "承認"
+        for c, t in enumerate(["指摘", "日付", "対応", "印1", "完了", "印2"], start=1):
             ws.cell(5, c, t)
-        ws.cell(6, 1, "x")
-        ws.cell(6, 2, "y")
-        ws.cell(6, 3, "2026/11/01")
+        for c, v in enumerate(["x", "2026/11/01", "y", None, "2026/11/03"], start=1):
+            ws.cell(6, c, v)
         p = self.dir / "c.xlsx"
         wb.save(p)
+        cfg = replace(CFG, finding_labels=("指摘",), finding_date_labels=("日付",), change_stamp_labels=("印1",),
+                      done_date_labels=("完了",), confirm_stamp_labels=("印2",), approval_labels=("承認",))
+        res = read_review_table(p, cfg)
+        self.assertEqual((res.header_row, res.data_start), (5, 6))
+        self.assertEqual(res.approval_date, date(2026, 11, 3))
+        self.assertEqual(len(res.approvals), 1)
+
+    def test_two_row_header_without_vertical_merge(self):
+        # 上の段だけに書いて下の段まで結合していない見出し（No・指摘日・指摘事項）も、データの列として扱う
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "レビュー記録"
+        for c, t in [(1, "No"), (2, "指摘日"), (3, "指摘事項"), (4, "処置")]:
+            ws.cell(5, c, t)
+        ws.merge_cells("D5:F5")
+        for c, t in [(4, "変更内容"), (5, "変更承認"), (6, "完了日"), (7, "確認者")]:
+            ws.cell(6, c, t)
+        for c, v in enumerate([1, "2026/11/01", "x", "直した", None, "2026/11/05"], start=1):
+            ws.cell(7, c, v)
+        p = self.dir / "u.xlsx"
+        wb.save(p)
         res = read_review_table(p, CFG)
-        self.assertEqual(res.header_row, 5)
-        self.assertEqual(res.latest_date, date(2026, 11, 1))
+        self.assertEqual((res.header_row, res.data_start), (5, 7))
+        row = res.findings[0]
+        self.assertEqual((row.no, row.change.ready, row.confirm.ready), ("1", True, True))
+        self.assertEqual((row.change.date, res.approval_date), (date(2026, 11, 1), date(2026, 11, 5)))
 
     def test_stops_on_huge_sheet(self):
         # 表の下の遠い行に値があっても、空行が続いたら打ち切る（最終行まで読まない）
         p = self.make()
         from openpyxl import load_workbook
         wb = load_workbook(p)
-        wb.active.cell(100000, 3, "遠い行")
+        wb["レビュー記録"].cell(100000, 14, "遠い行")
         wb.save(p)
         res = read_review_table(p, CFG)
         self.assertEqual(len(res.findings), 2)
@@ -109,20 +166,21 @@ class ReviewTableTest(unittest.TestCase):
         p = self.make()
         from openpyxl import load_workbook
         wb = load_workbook(p)
-        wb.active.add_image(XLImage(str(png)), "H14")
+        wb["レビュー記録"].add_image(XLImage(str(png)), "H14")
         wb.save(p)
         objs = list_drawings(p)
         self.assertEqual(len(objs), 1)
         self.assertEqual((objs[0].kind, objs[0].from_cell), ("画像", (14, 8)))
 
     def test_inspect_command(self):
-        p = self.make([COMPLETE[0], ("B", "", None, "－")])
+        p = self.make([COMPLETE[0], Finding("B", target="-", change_mark="－")])
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = main(["inspect", str(p)])
         self.assertEqual(code, 0)
         text = out.getvalue()
-        for s in ["見出し", "承認欄: ラベル H2", "指摘（捺印不要）", "最新の処置日（社内の承認印の日付）: 2026-11-18", "画像・図形: 0 件"]:
+        for s in ["18 行目が見出し", "承認欄: ラベル BY2:CB3", "変更承認（枠 BB21:BE21）: 不要",
+                  "承認欄の日付（最も遅い完了日）: 2026-11-20", "画像・図形: 0 件"]:
             self.assertIn(s, text)
 
 

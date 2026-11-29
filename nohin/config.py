@@ -35,6 +35,10 @@ class ReviewRule:
     patterns: tuple[re.Pattern, ...]
     self_stamp: bool
     partner_stamp_sides: tuple[str, ...]
+    self_stamp_sides: tuple[str, ...] | None = None  # 自社が押す社内外（None なら self_stamp に従いすべて）
+
+    def needs_self_stamp(self, side: str) -> bool:
+        return self.self_stamp and (self.self_stamp_sides is None or side in self.self_stamp_sides)
 
 
 @dataclass(frozen=True)
@@ -50,17 +54,28 @@ class Layout:
 @dataclass(frozen=True)
 class ReviewTableConfig:
     """レビュー記録表の中身（指摘の表・承認欄）を読むための設定。文字は正規化して比較する。"""
-    finding_labels: tuple[str, ...] = ("指摘事項", "指摘内容")
-    action_labels: tuple[str, ...] = ("処置欄", "処置内容")
-    date_labels: tuple[str, ...] = ("日付", "処置日")
-    self_stamp_labels: tuple[str, ...] = ("捺印(自社)", "自社印")
-    partner_stamp_labels: tuple[str, ...] = ("捺印(取引先)", "取引先印")
+    sheet_names: tuple[str, ...] = ("レビュー記録",)
+    finding_labels: tuple[str, ...] = ("指摘事項",)
+    finding_date_labels: tuple[str, ...] = ("指摘日",)
+    change_stamp_labels: tuple[str, ...] = ("変更承認",)
+    done_date_labels: tuple[str, ...] = ("完了日",)
+    confirm_stamp_labels: tuple[str, ...] = ("確認者",)
     no_labels: tuple[str, ...] = ("No.", "No", "NO.", "番号")
-    approval_labels: tuple[str, ...] = ("承認",)
+    optional_labels: tuple[str, ...] = ()
+    approval_labels: tuple[str, ...] = ("R責任者",)
     not_required_marks: tuple[str, ...] = ("-", "ー", "―", "‐", "−", "—", "─")
-    no_finding_marks: tuple[str, ...] = ("指摘なし", "以下余白")
+    no_finding_marks: tuple[str, ...] = ("指摘事項なし", "指摘なし", "以下余白")
     blank_stop_rows: int = 5
     header_search_rows: int = 200
+
+
+RT_LIST_KEYS = ("sheet_names", "finding_labels", "finding_date_labels", "change_stamp_labels", "done_date_labels",
+                "confirm_stamp_labels", "no_labels", "optional_labels", "approval_labels", "not_required_marks",
+                "no_finding_marks")
+RT_REQUIRED_KEYS = ("finding_labels", "finding_date_labels", "change_stamp_labels", "done_date_labels",
+                    "confirm_stamp_labels", "approval_labels")
+# v0.1.1 までの書き方（1行の見出し）。残っていると新しい既定値が効かないので止める
+RT_OLD_KEYS = ("action_labels", "date_labels", "self_stamp_labels", "partner_stamp_labels")
 
 
 RETURN_SAME_NAME = "same_name"    # 取引先が、送ったファイルを同じ場所・同じ名前で上書きして返す
@@ -103,6 +118,7 @@ class Project:
     name: str
     root: Path
     processes: tuple[str, ...] = ()  # 空なら「フォルダがある工程すべて」
+    allow_multiple: tuple[str, ...] = ()  # 同じ工程に複数あってよいドキュメント名（重複チェックしない）
 
 
 @dataclass(frozen=True)
@@ -159,6 +175,7 @@ def _review_rule(d: dict, kind: str, where: str, groups: tuple[str, ...]) -> Rev
         patterns=tuple(_compile(p, f"{where}.patterns", groups) for p in pats),
         self_stamp=bool(d.get("self_stamp", False)),
         partner_stamp_sides=tuple(d.get("partner_stamp_sides", [])),
+        self_stamp_sides=tuple(d["self_stamp_sides"]) if "self_stamp_sides" in d else None,
     )
 
 
@@ -209,8 +226,13 @@ def load_config(path: str | Path) -> Config:
     rt_raw = raw.get("review_table", {})
     defaults = ReviewTableConfig()
     rt_kwargs = {}
-    for key in ("finding_labels", "action_labels", "date_labels", "self_stamp_labels", "partner_stamp_labels",
-                "no_labels", "approval_labels", "not_required_marks", "no_finding_marks"):
+    old = [k for k in RT_OLD_KEYS if k in rt_raw]
+    if old:
+        raise ConfigError(f"[review_table] の書き方が変わりました（{', '.join(old)} は使いません）。"
+                          "config.example.toml の [review_table] の部分で置き換えてください。"
+                          "あわせて [review_record] に self_stamp_sides = [\"社内\"] を足してください"
+                          "（社外のレビュー記録表はお客様がすべて押すため）")
+    for key in RT_LIST_KEYS:
         if key in rt_raw:
             v = rt_raw[key]
             if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
@@ -222,7 +244,7 @@ def load_config(path: str | Path) -> Config:
             if not isinstance(v, int) or v < 1:
                 raise ConfigError(f"review_table.{key} は1以上の整数で書いてください")
             rt_kwargs[key] = v
-    for key in ("finding_labels", "action_labels", "date_labels", "self_stamp_labels", "approval_labels"):
+    for key in RT_REQUIRED_KEYS:
         if not rt_kwargs.get(key, getattr(defaults, key)):
             raise ConfigError(f"review_table.{key} が空です")
 
@@ -293,7 +315,16 @@ def load_delivery(path: str | Path, cfg: Config | None = None) -> Delivery:
             unknown = [c for c in procs if c not in cfg.processes]
             if unknown:
                 raise ConfigError(f"{where}.processes に未定義の工程番号があります: {unknown}")
-        projects.append(Project(name=pname, root=resolve(_require(p, "root", where)), processes=procs))
+        multi = p.get("allow_multiple", [])
+        if not isinstance(multi, list) or not all(isinstance(s, str) for s in multi):
+            raise ConfigError(f"{where}.allow_multiple はドキュメント名の配列で書いてください（例: [\"機能設計書\"]）")
+        if cfg is not None:
+            doc_names = {d.name for d in cfg.documents}
+            unknown = [s for s in multi if s not in doc_names]
+            if unknown:
+                raise ConfigError(f"{where}.allow_multiple に config.toml の documents にない名前があります: {unknown}")
+        projects.append(Project(name=pname, root=resolve(_require(p, "root", where)), processes=procs,
+                                allow_multiple=tuple(multi)))
     if not projects:
         raise ConfigError("delivery.toml に [[projects]] が1つもありません")
     return Delivery(path=path, name=name, work_dir=work_dir, projects=tuple(projects), dest_root=dest_root,

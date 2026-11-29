@@ -11,7 +11,7 @@ from openpyxl import load_workbook
 
 from nohin import progress
 from nohin.cli import main
-from nohin.config import load_config, load_delivery
+from nohin.config import ConfigError, load_config, load_delivery
 from nohin.manifest import ManifestError, ensure_not_open, read_manifest
 from nohin.model import TARGET_CHECK, TARGET_EXCLUDE
 from nohin.scan import scan_project
@@ -53,6 +53,32 @@ class FlowTest(unittest.TestCase):
         self.assertFalse(any("~$" in r for r in rels))
         files_b, _ = scan_project(self.delivery.projects[1], self.cfg)
         self.assertTrue(any("/20261101/" in f.rel for f in files_b))  # パターン2も拾う
+
+    def test_collect_only_deliverable_locations(self):
+        # 工程フォルダ直下と 成果物/内部Rv・外部Rv（日付フォルダ）だけを載せる。レビューフォルダのドキュメントは載せない
+        self.collect()
+        records, _ = read_manifest(self.mpath)
+        rels = {r.rel for r in records if r.project == "案件A"}
+        self.assertNotIn("040.設計/作業用/機能設計書_A_作業中.xlsx", rels)
+        self.assertNotIn("040.設計/成果物/外部Rv/機能設計書_A.xlsx", rels)
+        self.assertFalse(any("/過去分/" in r for r in rels))
+        self.assertIn("040.設計/機能設計書_A.xlsx", rels)
+        self.assertIn("040.設計/成果物/外部Rv/レビュー記録表(社外)(1回目)_設計_A.xlsx", rels)
+        code, out = run("collect", "-d", self.dfile, "--check-names")
+        self.assertNotIn("作業用", out)
+        self.assertNotIn("成果物/外部Rv/機能設計書_A.xlsx", out)
+
+    def test_allow_multiple_per_project(self):
+        # 案件A は allow_multiple で機能設計書が複数あってよい。指定を外すと重複として出る
+        self.collect()
+        dup = [r for r in self.issues() if r[2] == "ドキュメント重複"]
+        self.assertEqual([(r[1], "結合試験仕様書" in r[3]) for r in dup], [("案件C", True)])
+
+        Path(self.dfile).write_text(Path(self.dfile).read_text(encoding="utf-8")
+                                    .replace('allow_multiple = ["機能設計書"]\n', ""), encoding="utf-8")
+        self.collect("--new")
+        dup = {(r[1], r[3].split("に")[1].split("が")[0]) for r in self.issues() if r[2] == "ドキュメント重複"}
+        self.assertEqual(dup, {("案件A", "機能設計書"), ("案件C", "結合試験仕様書")})
 
     def test_collect_detects_expected_issues(self):
         self.collect()
@@ -153,7 +179,7 @@ class FlowTest(unittest.TestCase):
         write_review_record(self.demo / "src" / "案件A" / "040.設計" / "成果物" / "外部Rv" / name)  # 処置完了の内容に
         run("report", "-d", self.dfile)
         rec = next(r for r in read_manifest(self.mpath)[0] if r.filename == name)
-        self.assertEqual((rec.rv_state, rec.rv_progress, rec.note), ("処置完了", "指摘2・処置2・日付2", "取引先に確認中"))
+        self.assertEqual((rec.rv_state, rec.rv_progress, rec.note), ("処置完了", "指摘2・変更承認可2・確認者可2・完了2", "取引先に確認中"))
 
     def test_one_broken_record_does_not_stop(self):
         # 記録表の読み取りで想定外のエラーが起きても、その行を「読取不可」にして処理を続ける
@@ -232,6 +258,29 @@ class ConfigErrorTest(unittest.TestCase):
             code, out = run("collect", "-d", str(p), "-c", str(Path(d) / "none.toml"))
             self.assertEqual(code, 2)
             self.assertIn("見つかりません", out)
+
+    def test_allow_multiple_unknown_name(self):
+        cfg = load_config(Path(__file__).resolve().parent.parent / "config.example.toml")
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "delivery.toml"
+            p.write_text('[delivery]\nname="x"\nwork_dir="w"\n[[projects]]\nname="A"\nroot="a"\n'
+                         'allow_multiple = ["基本設計書"]\n', encoding="utf-8")
+            with self.assertRaisesRegex(ConfigError, "allow_multiple"):
+                load_delivery(p, cfg)
+            p.write_text('[delivery]\nname="x"\nwork_dir="w"\n[[projects]]\nname="A"\nroot="a"\n'
+                         'allow_multiple = "機能設計書"\n', encoding="utf-8")
+            with self.assertRaisesRegex(ConfigError, "配列"):
+                load_delivery(p, cfg)
+
+    def test_old_review_table_keys_stop(self):
+        # v0.1.1 の [review_table] が残っていると新しい見出しの既定値が効かないので、止めて知らせる
+        example = (Path(__file__).resolve().parent.parent / "config.example.toml").read_text(encoding="utf-8")
+        old = example.replace("[review_table]\n", '[review_table]\naction_labels = ["処置欄"]\n', 1)
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "config.toml"
+            p.write_text(old, encoding="utf-8")
+            with self.assertRaisesRegex(ConfigError, r"書き方が変わりました.*config\.example\.toml.*self_stamp_sides"):
+                load_config(p)
 
 
 if __name__ == "__main__":

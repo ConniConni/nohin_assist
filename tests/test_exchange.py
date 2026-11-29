@@ -38,13 +38,13 @@ def age(path: Path, seconds: int = OLD) -> None:
 
 
 def stamp_partner(path: Path, mark: str = "印") -> None:
-    """レビュー記録表の指摘の行すべてに、取引先印の文字を入れる。"""
+    """レビュー記録表（FM 様式）の指摘の行すべての「変更承認」「確認者」に、取引先印の文字を入れる。"""
     wb = load_workbook(path)
-    ws = wb.active
-    header = next(r for r in range(1, ws.max_row + 1) if ws.cell(r, 3).value == "指摘事項")
-    for r in range(header + 1, ws.max_row + 1):
-        if ws.cell(r, 3).value:
-            ws.cell(r, 10, mark)
+    ws = wb["レビュー記録"]
+    header = next(r for r in range(1, ws.max_row + 1) if ws[f"N{r}"].value == "指摘事項")
+    for r in range(header + 2, ws.max_row + 1):
+        if ws[f"N{r}"].value:
+            ws[f"BB{r}"], ws[f"BY{r}"] = mark, mark
     wb.save(path)
 
 
@@ -213,18 +213,18 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(self.rec(DOC).st_partner, "済")
 
     def test_pull_review_record_checks_partner_stamps(self):
-        self.edit(RV, 指摘展開="済", 自社捺印="済")
+        self.edit(RV, 指摘展開="済")  # 社外の記録表の自社捺印は「不要」（お客様がすべて押す）
         code, out = self.send("check")
         self.assertEqual(code, 0, out)
         teams = self.p(RV_TEAMS)
         self.assertTrue(teams.is_file())
 
         # 取引先印が空のまま返ってきた → 取り込むが、取引先捺印は未のまま
-        write_review_record(teams, [COMPLETE[0], ("説明不足", "追記しました", COMPLETE[1][2], "")])
+        write_review_record(teams, COMPLETE)
         age(teams)
         code, out = self.pull("overwrite")
         self.assertEqual(code, 0, out)
-        self.assertIn("取引先印の欄が空の指摘 2 件", out)
+        self.assertIn("印の欄に文字のない枠 4 件", out)
         r = self.rec(RV)
         self.assertEqual((r.st_partner, bool(r.pull_at)), ("未", True))
         code, out = self.pull("list")

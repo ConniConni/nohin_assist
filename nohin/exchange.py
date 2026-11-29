@@ -394,8 +394,9 @@ def print_pull_plan(items: list[Item], out: Output) -> None:
 def partner_stamp_state(rec: Record, cfg) -> tuple[str, str]:
     """取り込んだあとの取引先捺印のステータスと、その理由。
 
-    レビュー記録表は、取引先印の列の文字がすべての指摘（捺印不要を除く）に入っていれば済。
-    印影が画像のときや列がないときは判定できないので、未のまま人が確かめる。
+    社外のレビュー記録表（FM 様式）は、取引先が行ごとの「変更承認」「確認者」を押す。
+    押す欄（「-」でない欄）すべてに文字が入っていれば済。印影は画像のことが多く文字として読めないので、
+    空の欄があれば未のまま人が確かめる（画像の印影の検出は Step 4 で行う）。
     ドキュメント・チェックリストは、返ってきたことをもって済とする（仮）。
     """
     if rec.kind != KIND_RV:
@@ -404,13 +405,12 @@ def partner_stamp_state(rec: Record, cfg) -> tuple[str, str]:
         res = read_review_table(rec.src, cfg.review_table)
     except Exception as e:  # 読めなくても取り込み自体は済んでいる
         return ST_TODO, f"記録表を読めません（{type(e).__name__}）"
-    if not res.has_table or "partner_stamp" not in res.columns:
-        return ST_TODO, "取引先印の列が見つからない"
-    if not res.required:
-        return ST_DONE, ""
-    missing = [x for x in res.required if not x.partner_mark]
-    if missing:
-        return ST_TODO, f"取引先印の欄が空の指摘 {len(missing)} 件（印影が画像なら目で確かめて済にする）"
+    if not res.readable or not res.has_table:
+        return ST_TODO, "指摘の表が見つからない"
+    slots = [s for r in res.findings for s in (r.change, r.confirm) if s is not None and s.required]
+    empty = [s for s in slots if not s.mark]
+    if empty:
+        return ST_TODO, f"印の欄に文字のない枠 {len(empty)} 件（印影が画像なら目で確かめて済にする）"
     return ST_DONE, ""
 
 

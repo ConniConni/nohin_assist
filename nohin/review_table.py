@@ -1,7 +1,13 @@
 """レビュー記録表の中身を読み取り専用で調べる。
 
-- 指摘の表: 見出しの文字で見出し行を探し、データ行を分類する（行がずれても追従できる）。
-- 承認欄: 見出し行より上で「承認」のラベルを探し、その直下のセルを承認印の枠とする。
+様式（レビュー記録表 FM）の前提:
+- 読むのは「レビュー記録」シート（設定の sheet_names）。説明や FMT のシートは見ない。
+- 指摘の表の見出しは2段（例: 18行目に「指摘事項」「処置」「結果」、19行目に「変更承認」「完了日」「確認者」）。
+  見出しの文字で探すので、上部の行が増えて表がずれても追従できる。
+- 行ごとの捺印は2か所。変更承認は指摘日の日付、確認者は完了日の日付で押す。
+  どちらも、その欄より左の列がすべて記入済み（「-」を含む）なら押せる。欄に「-」があればその印は不要。
+- 承認欄: 見出しより上で「R責任者」のラベルを探し、その直下のセルを承認印の枠とする。
+  押せるのは、すべての指摘に完了日が入ったとき。日付は最も遅い完了日。
 - 画像・図形: xlsx の描画 XML から一覧を取り出す（前半は inspect での表示のみ）。
 
 ファイルは保存しない。openpyxl はセルの値と結合セルの取得だけに使う。
@@ -26,13 +32,16 @@ from .config import ReviewTableConfig
 from .dates import parse_date
 
 # 行の分類
-ROW_REQUIRED = "指摘（捺印必要）"
-ROW_NOT_REQUIRED = "指摘（捺印不要）"
+ROW_FINDING = "指摘"
 ROW_NO_FINDING_MARK = "指摘なしの印"
 ROW_STRAY = "指摘欄が空の行に記入"
-FINDING_KINDS = (ROW_REQUIRED, ROW_NOT_REQUIRED)
 
 READABLE_EXTS = (".xlsx", ".xlsm")
+
+# 見出しで探す列: (役割, 設定のキー)。すべてそろう行を見出しとみなす
+ROLES = (("finding", "finding_labels"), ("finding_date", "finding_date_labels"),
+         ("change_stamp", "change_stamp_labels"), ("done_date", "done_date_labels"),
+         ("confirm_stamp", "confirm_stamp_labels"))
 
 CellRange = tuple[int, int, int, int]  # (min_row, min_col, max_row, max_col) 1 始まり
 
@@ -53,23 +62,51 @@ def range_label(rng: CellRange | None) -> str:
 
 
 @dataclass
+class StampSlot:
+    """行ごとの捺印欄1つ（変更承認・確認者）。"""
+    label: str
+    mark: str = ""                       # 欄の文字（「-」なら不要）
+    range: CellRange | None = None       # 押印セルの範囲（結合を考慮）
+    required: bool = True
+    missing: list[str] = field(default_factory=list)  # この欄より左で空の列（見出しの文字）
+    date_label: str = ""
+    date_raw: str = ""
+    date: date | None = None
+
+    @property
+    def ready(self) -> bool:
+        """押す欄で、左の列がすべて記入済み。"""
+        return self.required and not self.missing
+
+    @property
+    def ok(self) -> bool:
+        """押せる、または押さなくてよい。"""
+        return not self.required or not self.missing
+
+    @property
+    def bad_date(self) -> bool:
+        """押す欄なのに、日付の欄に日付として読めない文字が入っている。"""
+        return self.required and bool(self.date_raw.strip()) and self.date is None
+
+
+@dataclass
 class TableRow:
     sheet: str
     row: int
     kind: str
     no: str = ""
     finding: str = ""
-    action: str = ""
-    date_raw: str = ""
-    date: date | None = None
-    self_mark: str = ""                 # 捺印(自社)セルの文字（「-」など）
-    self_range: CellRange | None = None  # 押印セルの範囲（結合を考慮）
-    partner_mark: str = ""
-    partner_range: CellRange | None = None
+    change: StampSlot | None = None     # 変更承認
+    confirm: StampSlot | None = None    # 確認者
 
     @property
     def label(self) -> str:
         return f"No.{self.no}" if self.no else f"{self.row}行目"
+
+    @property
+    def done(self) -> bool:
+        """完了日が日付として入っている（様式の「済」と同じ数え方）。"""
+        return self.confirm is not None and self.confirm.date is not None
 
 
 @dataclass
@@ -79,7 +116,8 @@ class ReviewTableResult:
     sheet: str = ""
     header_row: int | None = None
     data_start: int | None = None
-    columns: dict[str, int] = field(default_factory=dict)
+    columns: dict[str, int] = field(default_factory=dict)          # 役割 → 列番号
+    headers: list[tuple[int, str]] = field(default_factory=list)   # 見出しの列（下の段）: (列番号, 文字)
     approvals: list[tuple[CellRange, CellRange]] = field(default_factory=list)  # (ラベル, 枠)
     rows: list[TableRow] = field(default_factory=list)
     sheets: list[str] = field(default_factory=list)
@@ -94,11 +132,7 @@ class ReviewTableResult:
 
     @property
     def findings(self) -> list[TableRow]:
-        return [r for r in self.rows if r.kind in FINDING_KINDS]
-
-    @property
-    def required(self) -> list[TableRow]:
-        return [r for r in self.rows if r.kind == ROW_REQUIRED]
+        return [r for r in self.rows if r.kind == ROW_FINDING]
 
     @property
     def strays(self) -> list[TableRow]:
@@ -106,17 +140,22 @@ class ReviewTableResult:
 
     @property
     def latest_date(self) -> date | None:
-        ds = [r.date for r in self.findings if r.date]
+        ds = [r.confirm.date for r in self.findings if r.confirm and r.confirm.date]
         return max(ds) if ds else None
-
-    def missing_dates(self) -> list[TableRow]:
-        """捺印が必要な指摘のうち、処置があるのに日付が空・読めないもの。"""
-        return [r for r in self.required if r.action and r.date is None]
 
     @property
     def action_done(self) -> bool:
-        """捺印が必要な指摘すべてに処置と読める日付がある。"""
-        return all(r.action and r.date for r in self.required)
+        """すべての指摘に完了日がある（様式の「未」が 0）。"""
+        return all(r.done for r in self.findings)
+
+    @property
+    def approval_date(self) -> date | None:
+        """承認欄（R責任者）に押す日付。指摘がすべて完了したときだけ。"""
+        return self.latest_date if self.findings and self.action_done else None
+
+    def bad_dates(self) -> list[tuple[TableRow, StampSlot]]:
+        """押す欄なのに、日付が読めない行。"""
+        return [(r, s) for r in self.findings for s in (r.change, r.confirm) if s and s.bad_date]
 
 
 class _Merged:
@@ -130,34 +169,55 @@ class _Merged:
         return (row, col, row, col)
 
 
-def _find_header(rows: list[tuple], cfg: ReviewTableConfig) -> tuple[int, dict[str, int]] | None:
-    """見出し行（1 始まりの行番号）と列番号を返す。"""
-    labels = {k: {norm(x) for x in getattr(cfg, k)} for k in
-              ("finding_labels", "action_labels", "date_labels", "self_stamp_labels",
-               "partner_stamp_labels", "no_labels")}
-    for i, values in enumerate(rows, start=1):
-        cells = [(c, norm(v)) for c, v in enumerate(values, start=1) if v is not None]
+@dataclass
+class _Header:
+    top: int
+    bottom: int
+    columns: dict[str, int]
+    leaves: list[tuple[int, str]]  # 一番下の段の見出し（データの列）
 
-        def cols(key):
-            return [c for c, t in cells if t in labels[key]]
 
-        finding, action = cols("finding_labels"), cols("action_labels")
-        if not finding or not action:
-            continue
-        a = action[0]
-        right = lambda key: sorted(c for c in cols(key) if c > a)  # noqa: E731
-        dates, stamps = right("date_labels"), right("self_stamp_labels")
-        if not dates or not stamps:
-            continue
-        columns = {"finding": finding[0], "action": a, "date": dates[0], "self_stamp": stamps[0]}
-        partner = cols("partner_stamp_labels")
-        if partner:
-            columns["partner_stamp"] = partner[0]
-        no = [c for c in cols("no_labels") if c < a]
-        if no:
-            columns["no"] = no[0]
-        return i, columns
+def _find_header(head: list[tuple], merged: _Merged, cfg: ReviewTableConfig) -> _Header | None:
+    """2段までの見出しを探す。上の段だけ・下の段だけの見出しは、結合セルで判断する。"""
+    labels = {role: {norm(x) for x in getattr(cfg, key)} for role, key in ROLES}
+    no_labels = {norm(x) for x in cfg.no_labels}
+    for i in range(1, len(head) + 1):
+        cells = [(r, c, norm(v)) for r in (i, i + 1) if r <= len(head)
+                 for c, v in enumerate(head[r - 1], start=1) if v is not None and norm(v)]
+        found = {}
+        for role, texts in labels.items():
+            hit = next(((r, c) for r, c, t in cells if t in texts), None)
+            if hit is None:
+                break
+            found[role] = hit
+        else:
+            top = min(r for r, _ in found.values())
+            bottom = max(merged.of(r, c)[2] for r, c in found.values())
+            # 見出しの段 = top〜bottom（1段の見出しなら次の行のデータは含めない）
+            heads = [(r, c, t, merged.of(r, c)) for r, c, t in cells
+                     if top <= r <= bottom and merged.of(r, c)[:2] == (r, c)]
+
+            def has_sub(rng):  # 下の段に、この見出しの列の範囲に入る見出しがある（「処置」「結果」など）
+                return any(r2 > rng[2] and rng[1] <= c2 <= rng[3] for r2, c2, _, _ in heads)
+
+            # データの列 = 下に別の見出しがない見出し（上の段だけで結合していなくてもよい）
+            leaves = sorted((c, t) for _, c, t, rng in heads if not has_sub(rng))
+            have = {c for c, _ in leaves}
+            leaves += [(c, t) for r, c, t in cells if (r, c) in found.values() and c not in have]
+            leaves.sort()
+            columns = {role: c for role, (_, c) in found.items()}
+            no = next((c for c, t in leaves if t in no_labels), None)
+            if no is not None:
+                columns["no"] = no
+            return _Header(top, bottom, columns, leaves)
     return None
+
+
+def _pick_sheets(wb, cfg: ReviewTableConfig) -> list:
+    sheets = [ws for ws in wb.worksheets if hasattr(ws, "iter_rows") and hasattr(ws, "merged_cells")]
+    names = {norm(n) for n in cfg.sheet_names}
+    chosen = [ws for ws in sheets if norm(ws.title) in names]
+    return chosen or sheets  # 名前の合うシートがなければ全シート（先頭から）
 
 
 def read_review_table(path: str | Path, cfg: ReviewTableConfig) -> ReviewTableResult:
@@ -176,69 +236,71 @@ def read_review_table(path: str | Path, cfg: ReviewTableConfig) -> ReviewTableRe
 
     try:
         res.sheets = list(wb.sheetnames)
-        for ws in wb.worksheets:
-            if not hasattr(ws, "iter_rows") or not hasattr(ws, "merged_cells"):
-                continue  # グラフシートなど、セルのないシートは飛ばす
+        for ws in _pick_sheets(wb, cfg):
             head = list(ws.iter_rows(min_row=1, max_row=cfg.header_search_rows, values_only=True))
-            found = _find_header(head, cfg)
-            if not found:
+            merged = _Merged(ws)
+            hdr = _find_header(head, merged, cfg)
+            if not hdr:
                 continue
             res.sheet = ws.title
-            res.header_row, res.columns = found
-            merged = _Merged(ws)
-            start = max(merged.of(res.header_row, res.columns[k])[2] for k in
-                        ("finding", "action", "date", "self_stamp")) + 1
-            res.data_start = start
-            res.rows = _read_rows(ws, merged, start, res.columns, cfg)
-            res.approvals = _find_approvals(head[:res.header_row - 1], merged, cfg)
+            res.header_row, res.columns, res.headers = hdr.top, hdr.columns, hdr.leaves
+            res.data_start = hdr.bottom + 1
+            res.rows = _read_rows(ws, merged, res.data_start, hdr, cfg)
+            res.approvals = _find_approvals(head[:hdr.top - 1], merged, cfg)
             break
     finally:
         wb.close()
     return res
 
 
-def _read_rows(ws, merged: _Merged, start: int, cols: dict[str, int], cfg: ReviewTableConfig) -> list[TableRow]:
+def _read_rows(ws, merged: _Merged, start: int, hdr: _Header, cfg: ReviewTableConfig) -> list[TableRow]:
     na = {norm(x) for x in cfg.not_required_marks}
     no_finding = {norm(x) for x in cfg.no_finding_marks}
+    optional = {norm(x) for x in cfg.optional_labels}
+    cols = hdr.columns
+    names = dict(hdr.leaves)
+    stamps = (cols["change_stamp"], cols["confirm_stamp"])
+    # 記入を確かめる列: 見出しのある列のうち、No. と捺印欄を除いたもの
+    content = [(c, t) for c, t in hdr.leaves if c not in stamps and c != cols.get("no")]
+    max_col = max(c for c, _ in hdr.leaves)
     out: list[TableRow] = []
     blank = 0
 
-    def at(values, key):
-        c = cols.get(key)
-        return values[c - 1] if c and c - 1 < len(values) else None
+    for r, values in enumerate(ws.iter_rows(min_row=start, max_col=max_col, values_only=True), start=start):
+        def at(c):
+            return values[c - 1] if c - 1 < len(values) else None
 
-    for r, values in enumerate(ws.iter_rows(min_row=start, values_only=True), start=start):
-        finding, action = norm(at(values, "finding")), norm(at(values, "action"))
-        draw = at(values, "date")
-        dtext = norm(draw)
-        smark, pmark = norm(at(values, "self_stamp")), norm(at(values, "partner_stamp"))
-        stamp_blank = smark in ("", *na) and pmark in ("", *na)
-
-        if not finding and not action and not dtext and stamp_blank:
+        text = {c: norm(at(c)) for c, _ in content}
+        marks = [norm(at(c)) for c in stamps]
+        if not any(text.values()) and all(m in ("", *na) for m in marks):
             blank += 1
             if blank >= cfg.blank_stop_rows:
                 break
             continue
         blank = 0
 
+        finding = text[cols["finding"]]
         if finding in no_finding:
             kind = ROW_NO_FINDING_MARK
         elif not finding:
             kind = ROW_STRAY
-        elif smark in na:
-            kind = ROW_NOT_REQUIRED
         else:
-            kind = ROW_REQUIRED
-        no_val = at(values, "no")
+            kind = ROW_FINDING
+
+        def slot(stamp_col: int, mark: str, date_col: int) -> StampSlot:
+            raw = at(date_col)
+            return StampSlot(
+                label=names[stamp_col], mark=mark, range=merged.of(r, stamp_col), required=mark not in na,
+                missing=[t for c, t in content if c < stamp_col and t not in optional and not text[c]],
+                date_label=names.get(date_col, ""), date_raw="" if raw is None else str(raw), date=parse_date(raw))
+
+        no_val = at(cols["no"]) if "no" in cols else None
         out.append(TableRow(
             sheet=ws.title, row=r, kind=kind,
             no=norm(no_val) if no_val is not None else "",
-            finding=finding, action=action,
-            date_raw="" if draw is None else str(draw),
-            date=parse_date(draw),
-            self_mark=smark, self_range=merged.of(r, cols["self_stamp"]),
-            partner_mark=pmark,
-            partner_range=merged.of(r, cols["partner_stamp"]) if "partner_stamp" in cols else None,
+            finding=finding,
+            change=slot(cols["change_stamp"], marks[0], cols["finding_date"]),
+            confirm=slot(cols["confirm_stamp"], marks[1], cols["done_date"]),
         ))
     return out
 
