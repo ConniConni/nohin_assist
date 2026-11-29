@@ -102,31 +102,32 @@ Step 4 は、クリップスタンプに合わせた印影の画像を `stamp-im
 ## 導入・試行手順
 
 ダミーデータで動作を確認してから、実際の案件で試す。手順 1〜4 は初回のみ。
+会社 PC では、この手順と確認観点を順番にまとめた [docs/会社PCチェックリスト.md](docs/会社PCチェックリスト.md) に印を付けながら進めるとよい。
 コマンドは、ツールを取り出したフォルダでコマンドプロンプトを開いて実行する。
 `py` が見つからない場合は、`py` を `python` に置き換える。
 
 ### 手順 1. ツールを取り出す（GitHub からクローン）
 
 リポジトリは公開（https://github.com/ConniConni/nohin_assist）なので、GitHub へのログインは要らない。
-試す版はタグで指定する（例: `v0.4.1`）。
+試す版はタグで指定する（例: `v0.4.2`）。
 
 | 操作 | 期待結果 |
 | ---- | -------- |
 | `git --version` | `git version 2.…` が表示される。表示されない場合は Git for Windows が必要（社内で許可されているか確認する） |
-| `git clone --branch v0.4.1 https://github.com/ConniConni/nohin_assist.git C:\tools\nohin` | `C:\tools\nohin\` ができ、中に `nohin\`、`bin\`、`tests\`、`README.md` などがある。英語で「detached HEAD」の注意が出るが、決まった版を開いているという意味で問題ない |
-| `cd /d C:\tools\nohin` → `py -m nohin --help` | `usage: nohin …` の下に `納品サポートツール v0.4.1` と表示される |
+| `git clone --branch v0.4.2 https://github.com/ConniConni/nohin_assist.git C:\tools\nohin` | `C:\tools\nohin\` ができ、中に `nohin\`、`bin\`、`tests\`、`README.md` などがある。英語で「detached HEAD」の注意が出るが、決まった版を開いているという意味で問題ない |
+| `cd /d C:\tools\nohin` → `py -m nohin --help` | `usage: nohin …` の下に `納品サポートツール v0.4.2` と表示される |
 
 - パスが長くなりすぎないよう、`C:\tools\` などの浅い場所に取り出す。
 - 会社 PC ではコミット・push をしない。試行の結果はメモで持ち帰る（社内の情報が混ざらないようにするため）。
 - プロキシのエラーで取り出せない場合は、`git config --global http.proxy http://<社内プロキシ>:<ポート>` を設定してから再実行する。
 - Git が使えない場合は、GitHub のページでタグを選び「Code」→「Download ZIP」で取り出して、浅い場所に展開してもよい。
 
-**修正版に入れ替えるとき**（例: `v0.4.2`）。`config.toml`・`delivery.toml`・`work\` は Git の管理外なので、入れ替えても消えない。
+**修正版に入れ替えるとき**（例: `v0.4.3`）。`config.toml`・`delivery.toml`・`work\` は Git の管理外なので、入れ替えても消えない。
 
 ```
 cd /d C:\tools\nohin
 git fetch --tags
-git checkout v0.4.2
+git checkout v0.4.3
 ```
 
 ### 手順 2. Python とライブラリを確認する
