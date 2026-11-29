@@ -80,7 +80,8 @@ class BuildRecordTest(unittest.TestCase):
     def test_review_flattened_dest(self):
         r = self.rec("040.設計/成果物/外部Rv/20261120/レビュー記録表(社外)(1回目)_設計_x.xlsx")
         self.assertEqual(r.dest_rel, "案件A/040.設計/成果物/レビュー記録表(社外)(1回目)_設計_x.xlsx")
-        self.assertEqual((r.st_self, r.st_send), (ST_TODO, ST_TODO))
+        self.assertEqual((r.st_self, r.st_send), (ST_NA, ST_TODO))  # 社外はお客様がすべて押す
+        self.assertEqual((r.handler, r.approver), ("", ""))
         r = self.rec("040.設計/成果物/内部Rv/レビュー記録表(社内)(1回目)_設計_x.xlsx")
         self.assertEqual((r.st_self, r.st_send), (ST_TODO, ST_NA))
 

@@ -35,6 +35,10 @@ class ReviewRule:
     patterns: tuple[re.Pattern, ...]
     self_stamp: bool
     partner_stamp_sides: tuple[str, ...]
+    self_stamp_sides: tuple[str, ...] | None = None  # 自社が押す社内外（None なら self_stamp に従いすべて）
+
+    def needs_self_stamp(self, side: str) -> bool:
+        return self.self_stamp and (self.self_stamp_sides is None or side in self.self_stamp_sides)
 
 
 @dataclass(frozen=True)
@@ -154,6 +158,7 @@ def _review_rule(d: dict, kind: str, where: str, groups: tuple[str, ...]) -> Rev
         patterns=tuple(_compile(p, f"{where}.patterns", groups) for p in pats),
         self_stamp=bool(d.get("self_stamp", False)),
         partner_stamp_sides=tuple(d.get("partner_stamp_sides", [])),
+        self_stamp_sides=tuple(d["self_stamp_sides"]) if "self_stamp_sides" in d else None,
     )
 
 
@@ -207,7 +212,9 @@ def load_config(path: str | Path) -> Config:
     old = [k for k in RT_OLD_KEYS if k in rt_raw]
     if old:
         raise ConfigError(f"[review_table] の書き方が変わりました（{', '.join(old)} は使いません）。"
-                          "config.example.toml の [review_table] の部分で置き換えてください")
+                          "config.example.toml の [review_table] の部分で置き換えてください。"
+                          "あわせて [review_record] に self_stamp_sides = [\"社内\"] を足してください"
+                          "（社外のレビュー記録表はお客様がすべて押すため）")
     for key in RT_LIST_KEYS:
         if key in rt_raw:
             v = rt_raw[key]

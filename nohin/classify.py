@@ -155,7 +155,7 @@ def build_record(project_name: str, rel: str, src: str, cfg: Config, now: str) -
         rr = cfg.review_record if info.kind == KIND_RV else cfg.checklist
         rec.doc_name = rr.kind
         rec.side, rec.round = info.side, info.round
-        self_stamp, partner = rr.self_stamp, info.side in rr.partner_stamp_sides
+        self_stamp, partner = rr.needs_self_stamp(info.side), info.side in rr.partner_stamp_sides
         rec.dest_rel = f"{project_name}/{dest_folder}/{cfg.layout.deliverable_dir}/{filename}"
 
     rec.st_self = ST_TODO if self_stamp else ST_NA

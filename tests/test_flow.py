@@ -279,7 +279,7 @@ class ConfigErrorTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "config.toml"
             p.write_text(old, encoding="utf-8")
-            with self.assertRaisesRegex(ConfigError, r"書き方が変わりました.*config\.example\.toml"):
+            with self.assertRaisesRegex(ConfigError, r"書き方が変わりました.*config\.example\.toml.*self_stamp_sides"):
                 load_config(p)
 
 
