@@ -1,1 +1,2 @@
 openpyxl>=3.0
+Pillow>=10.1  # 印影の画像（stamp-image）を作るため

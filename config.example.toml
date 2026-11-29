@@ -26,6 +26,26 @@ ignore_patterns = ['^~\$', '^\.', '^Thumbs\.db$', '^desktop\.ini$']
 handler = ""        # 作業担当者: 社内レビュー記録表の行ごとの「確認者」の名前
 approver = ""       # PJ責任者: 社内レビュー記録表の行ごとの「変更承認」と、承認欄「R責任者」の名前
 company_name = ""
+department = ""     # 印影の上の段に入れる所属
+
+# ---- 印影の画像（stamp-image） ----
+# クリップスタンプの日付印に合わせた形。大きさの単位は pt。
+# 文字が円からはみ出すときは、その段の文字を shrink_step ずつ小さくして収める。
+[stamp_image]
+diameter = 40          # 円の直径
+line = 0.25            # 円と区切り線の太さ
+dept_size = 4          # 所属の文字
+date_size = 6          # 日付の文字
+name_size = 11         # 名前の文字
+color = "#D42020"
+date_format = "%y/%m/%d"
+# フォント。空なら MS Pゴシック（C:\Windows\Fonts\msgothic.ttc）を探し、なければほかのゴシック体を使う
+font_path = ""
+font_index = -1        # .ttc の何番目の書体か（-1 なら自動。MS Pゴシックを優先する）
+dpi = 1200             # 画像の解像度（0.25pt の線がつぶれないよう高めにする）
+gap = 0.8              # 日付の文字と区切り線の間
+margin = 0.6           # 文字と円の左右の間
+shrink_step = 0.25
 
 # ---- 納品コピー（deliver） ----
 [deliver]

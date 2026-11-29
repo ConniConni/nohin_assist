@@ -92,6 +92,24 @@ class ExchangeConfig:
 
 
 @dataclass(frozen=True)
+class StampImageConfig:
+    """② 自社捺印で使う印影の画像（クリップスタンプの日付印に合わせる）。大きさの単位は pt。"""
+    diameter: float = 40.0
+    line: float = 0.25            # 円と区切り線の太さ
+    dept_size: float = 4.0        # 所属
+    date_size: float = 6.0        # 日付
+    name_size: float = 11.0       # 名前
+    color: str = "#D42020"
+    date_format: str = "%y/%m/%d"
+    font_path: str = ""           # 空なら MS Pゴシック（Windows）→ ほかのゴシック体の順に探す
+    font_index: int = -1          # .ttc の何番目の書体か（-1 なら自動）
+    dpi: int = 1200
+    gap: float = 0.8              # 日付の文字と区切り線の間
+    margin: float = 0.6           # 文字と円の左右の間
+    shrink_step: float = 0.25     # はみ出すときに文字を小さくする刻み
+
+
+@dataclass(frozen=True)
 class Config:
     path: Path
     layout: Layout
@@ -102,6 +120,8 @@ class Config:
     handler: str = ""      # 行ごとの自社印（対応者）の既定値
     approver: str = ""     # 社内レビュー記録表の承認者の既定値
     company_name: str = ""
+    department: str = ""   # 印影の上の段（所属）
+    stamp_image: StampImageConfig = field(default_factory=StampImageConfig)
     review_table: ReviewTableConfig = field(default_factory=ReviewTableConfig)
     verify_hash_on_report: bool = True  # report のたびに納品先・原本のハッシュを照合するか
     exchange: ExchangeConfig = field(default_factory=ExchangeConfig)
@@ -263,6 +283,8 @@ def load_config(path: str | Path) -> Config:
     if not isinstance(settle, int) or isinstance(settle, bool) or settle < 0:
         raise ConfigError("exchange.settle_minutes は0以上の整数で書いてください")
 
+    stamp_image = _stamp_image(raw.get("stamp_image", {}))
+
     return Config(
         path=path,
         layout=layout,
@@ -275,10 +297,38 @@ def load_config(path: str | Path) -> Config:
         handler=stamp.get("handler", stamp.get("default_stamper", "")),
         approver=stamp.get("approver", ""),
         company_name=stamp.get("company_name", ""),
+        department=stamp.get("department", ""),
+        stamp_image=stamp_image,
         review_table=ReviewTableConfig(**rt_kwargs),
         verify_hash_on_report=verify,
         exchange=ExchangeConfig(return_mode=return_mode, return_dir=return_dir.strip(), settle_minutes=settle),
     )
+
+
+def _stamp_image(d: dict) -> StampImageConfig:
+    if not isinstance(d, dict):
+        raise ConfigError("[stamp_image] の書き方が正しくありません")
+    kw = {}
+    for key in ("diameter", "line", "dept_size", "date_size", "name_size", "gap", "margin", "shrink_step"):
+        if key in d:
+            v = d[key]
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0:
+                raise ConfigError(f"stamp_image.{key} は 0 より大きい数で書いてください")
+            kw[key] = float(v)
+    for key in ("color", "date_format", "font_path"):
+        if key in d:
+            if not isinstance(d[key], str):
+                raise ConfigError(f"stamp_image.{key} は文字列で書いてください")
+            kw[key] = d[key]
+    if "color" in kw and not re.fullmatch(r"#[0-9A-Fa-f]{6}", kw["color"]):
+        raise ConfigError("stamp_image.color は #RRGGBB の形で書いてください（例: \"#D42020\"）")
+    for key, low in (("font_index", -1), ("dpi", 72)):
+        if key in d:
+            v = d[key]
+            if isinstance(v, bool) or not isinstance(v, int) or v < low:
+                raise ConfigError(f"stamp_image.{key} は {low} 以上の整数で書いてください")
+            kw[key] = v
+    return StampImageConfig(**kw)
 
 
 def load_delivery(path: str | Path, cfg: Config | None = None) -> Delivery:

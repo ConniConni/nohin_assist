@@ -7,6 +7,7 @@
     python -m nohin pull    [-d delivery.toml] [-c config.toml] [--mode list|overwrite]
     python -m nohin restore [-d delivery.toml] [-c config.toml] No [No ...]
     python -m nohin inspect <レビュー記録表.xlsx>
+    python -m nohin stamp-image [-c config.toml] [--dept 所属] [--date 2026-11-30] [--name 名前] [-o 印影.png]
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from openpyxl.utils import get_column_letter
 from . import __version__
 from .checks import check_all, sort_issues
 from .classify import build_record, in_scope
+from .dates import parse_date
 from .config import ConfigError, find_config, find_config_for_inspect, load_config, load_delivery
 from .deliver import MODES, run_deliver, run_restore
 from .exchange import PULL_MODES, SEND_MODES, run_pull, run_send
@@ -223,6 +225,47 @@ def _slot_text(s) -> str:
     return f"押せる（{s.date_label} {s.date.isoformat()}）"
 
 
+def cmd_stamp_image(args) -> int:
+    """印影の画像（PNG）を作る。中身を確かめるためのもので、Excel には貼らない。"""
+    from .stamp_image import StampImageError, render
+
+    cfg = load_config(find_config_for_inspect(args.config))
+    si = cfg.stamp_image
+    dept = cfg.department if args.dept is None else args.dept
+    name = cfg.handler if args.name is None else args.name
+    if not name.strip():
+        print("エラー: 名前がありません。--name で指定するか、config.toml の [stamp] に handler を書いてください",
+              file=sys.stderr)
+        return 2
+    if args.date:
+        d = parse_date(args.date)
+        if d is None:
+            print(f"エラー: --date を日付として読めません: {args.date}（例: 2026-11-30）", file=sys.stderr)
+            return 2
+    else:
+        d = datetime.now().date()
+    date_text = d.strftime(si.date_format)
+    out = Path(args.output or f"印影_{name.strip()}_{d.strftime('%Y%m%d')}.png").resolve()
+    try:
+        res = render(dept, date_text, name.strip(), si, out)
+    except StampImageError as e:
+        print(f"エラー: {e}", file=sys.stderr)
+        return 2
+    print(f"印影を作りました: {res.path}")
+    print(f"  大きさ: 直径 {si.diameter:g}pt（{res.pixels}×{res.pixels} 画素・{si.dpi}dpi）、線 {si.line:g}pt、色 {si.color}")
+    print(f"  フォント: {res.font}")
+    if not res.exact_font:
+        print("  ※ MS Pゴシックが見つからないため、ほかのフォントで描きました（会社 PC の見た目とは違います）")
+    code = 0
+    for ln in res.layout.lines:
+        size = f"{ln.size:g}pt" + (f"（指定 {ln.base:g}pt から小さくした）" if ln.shrunk else "")
+        print(f"  {ln.role}: 「{ln.text}」 {size}")
+        if not ln.fits:
+            print(f"    ※ いちばん小さくしても円からはみ出します。{ln.role}を短くしてください")
+            code = 1
+    return code
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="nohin", description=f"納品サポートツール v{__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -268,6 +311,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("file", help="レビュー記録表（.xlsx）")
     p.add_argument("-c", "--config", default=None, help="共通設定ファイル（既定: ツールのフォルダの config.toml、なければ config.example.toml）")
     p.set_defaults(func=cmd_inspect)
+
+    p = sub.add_parser("stamp-image", help="印影の画像（PNG）を作る（Excel には貼らない。見た目の確認用）")
+    p.add_argument("-c", "--config", default=None, help="共通設定ファイル（既定: ツールのフォルダの config.toml、なければ config.example.toml）")
+    p.add_argument("--dept", default=None, help="所属（既定: config.toml の [stamp] department）")
+    p.add_argument("--date", default=None, help="日付（例: 2026-11-30。既定: 今日）")
+    p.add_argument("--name", default=None, help="名前（既定: config.toml の [stamp] handler）")
+    p.add_argument("-o", "--output", default=None, help="書き出す PNG のパス（既定: 印影_<名前>_<日付>.png）")
+    p.set_defaults(func=cmd_stamp_image)
 
     args = ap.parse_args(argv)
     try:
