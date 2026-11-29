@@ -7,10 +7,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .config import Config
+from .config import Config, ReviewTableConfig
 from .model import (KIND_RV, LEVEL_INFO, LEVEL_WARN, RV_ACTION_DONE, RV_IN_PROGRESS, RV_NO_FINDING, RV_NO_TABLE,
                     RV_UNREAD, TARGET_EXCLUDE, Issue, Record)
-from .review_table import ReviewTableResult, range_label, read_review_table
+from .review_table import ROLES, ReviewTableResult, range_label, read_review_table
 
 MAX_LIST = 10  # 警告の内容に並べる行の最大数
 
@@ -45,7 +45,7 @@ def update_review_progress(records: list[Record], cfg: Config, now: str) -> list
         r.rv_read_at = now
         try:
             res = read_review_table(path, cfg.review_table)
-            issues += _apply(r, res, internal=r.side not in partner_sides)
+            issues += _apply(r, res, cfg.review_table, internal=r.side not in partner_sides)
         except Exception as e:  # 1ファイルの想定外の問題で、全体の処理を止めない
             _clear(r)
             r.rv_state = RV_UNREAD
@@ -58,7 +58,7 @@ def update_review_progress(records: list[Record], cfg: Config, now: str) -> list
     return issues
 
 
-def _apply(r: Record, res: ReviewTableResult, internal: bool) -> list[Issue]:
+def _apply(r: Record, res: ReviewTableResult, cfg: ReviewTableConfig, internal: bool) -> list[Issue]:
     ids = (r.id,)
     out: list[Issue] = []
     _clear(r)
@@ -68,15 +68,15 @@ def _apply(r: Record, res: ReviewTableResult, internal: bool) -> list[Issue]:
     if not res.has_table:
         r.rv_state = RV_NO_TABLE
         return [Issue(LEVEL_WARN, r.project, "指摘表なし",
-                      f"指摘の表の見出し（指摘事項・処置欄・日付・捺印(自社)）がそろう行が見つかりません: {r.filename}", ids)]
+                      f"指摘の表の見出し（{_header_names(cfg)}）がそろう行が見つかりません"
+                      f"（シート: {'・'.join(cfg.sheet_names)}）: {r.filename}", ids)]
 
     r.rv_sheet, r.rv_header_row = res.sheet, str(res.header_row)
-    findings, required = res.findings, res.required
-    n_na = len(findings) - len(required)
-    r.rv_progress = (f"指摘{len(findings)}" + (f"（捺印不要{n_na}）" if n_na else "")
-                     + f"・処置{sum(1 for x in findings if x.action)}・日付{sum(1 for x in findings if x.date)}")
-    if internal and res.latest_date:
-        r.rv_approval_date = res.latest_date.isoformat()
+    findings = res.findings
+    r.rv_progress = (f"指摘{len(findings)}・変更承認可{sum(1 for x in findings if x.change.ok)}"
+                     f"・確認者可{sum(1 for x in findings if x.confirm.ok)}・完了{sum(1 for x in findings if x.done)}")
+    if internal and res.approval_date:
+        r.rv_approval_date = res.approval_date.isoformat()
 
     if not findings:
         r.rv_state = RV_NO_FINDING
@@ -84,20 +84,26 @@ def _apply(r: Record, res: ReviewTableResult, internal: bool) -> list[Issue]:
     else:
         r.rv_state = RV_ACTION_DONE if res.action_done else RV_IN_PROGRESS
 
-    missing = res.missing_dates()
-    if missing:
-        def why(x):
-            return f"{x.label}（空）" if not x.date_raw.strip() else f"{x.label}（「{x.date_raw}」を日付として読めません）"
+    bad = res.bad_dates()
+    if bad:
+        def why(pair):
+            x, s = pair
+            return f"{x.label}の{s.date_label}（「{s.date_raw}」を日付として読めません）"
         out.append(Issue(LEVEL_WARN, r.project, "日付なし",
-                         f"処置欄があるのに処置の日付がない行があります: {_rows_text(missing, why)}: {r.filename}", ids))
+                         f"捺印に使う日付が読めない行があります: {_rows_text(bad, why)}: {r.filename}", ids))
     if res.strays:
         out.append(Issue(LEVEL_WARN, r.project, "指摘欄が空の行に記入",
                          f"指摘事項が空なのに記入がある行があります: {_rows_text(res.strays)}: {r.filename}", ids))
+    label = "・".join(cfg.approval_labels)
     if not res.approvals:
         out.append(Issue(LEVEL_WARN, r.project, "承認欄なし",
-                         f"指摘の表より上に承認欄（「承認」）が見つかりません: {r.filename}", ids))
+                         f"指摘の表より上に承認欄（「{label}」）が見つかりません: {r.filename}", ids))
     elif len(res.approvals) > 1:
         cells = "、".join(range_label(lab) for lab, _ in res.approvals)
         out.append(Issue(LEVEL_WARN, r.project, "承認欄なし",
-                         f"承認欄（「承認」）が複数あり、どれか決められません（{cells}）: {r.filename}", ids))
+                         f"承認欄（「{label}」）が複数あり、どれか決められません（{cells}）: {r.filename}", ids))
     return out
+
+
+def _header_names(cfg: ReviewTableConfig) -> str:
+    return "・".join(getattr(cfg, key)[0] for _, key in ROLES)

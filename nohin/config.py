@@ -50,17 +50,28 @@ class Layout:
 @dataclass(frozen=True)
 class ReviewTableConfig:
     """レビュー記録表の中身（指摘の表・承認欄）を読むための設定。文字は正規化して比較する。"""
-    finding_labels: tuple[str, ...] = ("指摘事項", "指摘内容")
-    action_labels: tuple[str, ...] = ("処置欄", "処置内容")
-    date_labels: tuple[str, ...] = ("日付", "処置日")
-    self_stamp_labels: tuple[str, ...] = ("捺印(自社)", "自社印")
-    partner_stamp_labels: tuple[str, ...] = ("捺印(取引先)", "取引先印")
+    sheet_names: tuple[str, ...] = ("レビュー記録",)
+    finding_labels: tuple[str, ...] = ("指摘事項",)
+    finding_date_labels: tuple[str, ...] = ("指摘日",)
+    change_stamp_labels: tuple[str, ...] = ("変更承認",)
+    done_date_labels: tuple[str, ...] = ("完了日",)
+    confirm_stamp_labels: tuple[str, ...] = ("確認者",)
     no_labels: tuple[str, ...] = ("No.", "No", "NO.", "番号")
-    approval_labels: tuple[str, ...] = ("承認",)
+    optional_labels: tuple[str, ...] = ()
+    approval_labels: tuple[str, ...] = ("R責任者",)
     not_required_marks: tuple[str, ...] = ("-", "ー", "―", "‐", "−", "—", "─")
-    no_finding_marks: tuple[str, ...] = ("指摘なし", "以下余白")
+    no_finding_marks: tuple[str, ...] = ("指摘事項なし", "指摘なし", "以下余白")
     blank_stop_rows: int = 5
     header_search_rows: int = 200
+
+
+RT_LIST_KEYS = ("sheet_names", "finding_labels", "finding_date_labels", "change_stamp_labels", "done_date_labels",
+                "confirm_stamp_labels", "no_labels", "optional_labels", "approval_labels", "not_required_marks",
+                "no_finding_marks")
+RT_REQUIRED_KEYS = ("finding_labels", "finding_date_labels", "change_stamp_labels", "done_date_labels",
+                    "confirm_stamp_labels", "approval_labels")
+# v0.1.1 までの書き方（1行の見出し）。残っていると新しい既定値が効かないので止める
+RT_OLD_KEYS = ("action_labels", "date_labels", "self_stamp_labels", "partner_stamp_labels")
 
 
 @dataclass(frozen=True)
@@ -193,8 +204,11 @@ def load_config(path: str | Path) -> Config:
     rt_raw = raw.get("review_table", {})
     defaults = ReviewTableConfig()
     rt_kwargs = {}
-    for key in ("finding_labels", "action_labels", "date_labels", "self_stamp_labels", "partner_stamp_labels",
-                "no_labels", "approval_labels", "not_required_marks", "no_finding_marks"):
+    old = [k for k in RT_OLD_KEYS if k in rt_raw]
+    if old:
+        raise ConfigError(f"[review_table] の書き方が変わりました（{', '.join(old)} は使いません）。"
+                          "config.example.toml の [review_table] の部分で置き換えてください")
+    for key in RT_LIST_KEYS:
         if key in rt_raw:
             v = rt_raw[key]
             if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
@@ -206,7 +220,7 @@ def load_config(path: str | Path) -> Config:
             if not isinstance(v, int) or v < 1:
                 raise ConfigError(f"review_table.{key} は1以上の整数で書いてください")
             rt_kwargs[key] = v
-    for key in ("finding_labels", "action_labels", "date_labels", "self_stamp_labels", "approval_labels"):
+    for key in RT_REQUIRED_KEYS:
         if not rt_kwargs.get(key, getattr(defaults, key)):
             raise ConfigError(f"review_table.{key} が空です")
 

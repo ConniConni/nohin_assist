@@ -179,7 +179,7 @@ class FlowTest(unittest.TestCase):
         write_review_record(self.demo / "src" / "案件A" / "040.設計" / "成果物" / "外部Rv" / name)  # 処置完了の内容に
         run("report", "-d", self.dfile)
         rec = next(r for r in read_manifest(self.mpath)[0] if r.filename == name)
-        self.assertEqual((rec.rv_state, rec.rv_progress, rec.note), ("処置完了", "指摘2・処置2・日付2", "取引先に確認中"))
+        self.assertEqual((rec.rv_state, rec.rv_progress, rec.note), ("処置完了", "指摘2・変更承認可2・確認者可2・完了2", "取引先に確認中"))
 
     def test_one_broken_record_does_not_stop(self):
         # 記録表の読み取りで想定外のエラーが起きても、その行を「読取不可」にして処理を続ける
@@ -271,6 +271,16 @@ class ConfigErrorTest(unittest.TestCase):
                          'allow_multiple = "機能設計書"\n', encoding="utf-8")
             with self.assertRaisesRegex(ConfigError, "配列"):
                 load_delivery(p, cfg)
+
+    def test_old_review_table_keys_stop(self):
+        # v0.1.1 の [review_table] が残っていると新しい見出しの既定値が効かないので、止めて知らせる
+        example = (Path(__file__).resolve().parent.parent / "config.example.toml").read_text(encoding="utf-8")
+        old = example.replace("[review_table]\n", '[review_table]\naction_labels = ["処置欄"]\n', 1)
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "config.toml"
+            p.write_text(old, encoding="utf-8")
+            with self.assertRaisesRegex(ConfigError, r"書き方が変わりました.*config\.example\.toml"):
+                load_config(p)
 
 
 if __name__ == "__main__":
