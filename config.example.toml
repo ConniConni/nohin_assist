@@ -33,6 +33,17 @@ company_name = ""
 # deliver でコピーした直後の照合は、この設定にかかわらず必ず行う。
 verify_hash_on_report = true
 
+# ---- Teams 経由の受け渡し（send / pull） ----
+# ※ 仮置き。会社 PC で Teams の同期のされ方・取引先の返し方を確かめたら直す（README「Step 3 の仮置き」参照）。
+[exchange]
+# 取引先の返し方
+#   "same_name" : 送ったファイルを、同じ場所・同じ名前で上書きして返す
+#   "return_dir": 送ったフォルダの下の return_dir のフォルダに、同じ名前で置いて返す
+return_mode = "same_name"
+return_dir = "返却"
+# Teams 側の更新からこの分数が経つまでは、同期の途中とみなして取り込まない
+settle_minutes = 2
+
 # ---- レビュー記録表の中身の読み取り ----
 # 見出し・記号は NFKC 正規化と空白除去をしてから完全一致で比べる（全角・半角の括弧や記号は区別しない）。
 [review_table]

@@ -58,7 +58,17 @@ def norm_key(rel: str) -> str:
 
 def dest_parts(rec: Record) -> list[str] | None:
     """納品先(相対)を部品に分ける。空なら []、納品先の外を指すなら None。"""
-    rel = rec.dest_rel.strip().replace("\\", "/")
+    return rel_parts(rec.dest_rel, rec.project)
+
+
+def teams_parts(rec: Record) -> list[str] | None:
+    """Teams格納先(相対)を部品に分ける。決まりは納品先(相対)と同じ。"""
+    return rel_parts(rec.teams_rel, rec.project)
+
+
+def rel_parts(rel: str, project: str) -> list[str] | None:
+    """<案件名>/... の相対パスを部品に分ける。空なら []、ルートの外やほかの案件を指すなら None。"""
+    rel = rel.strip().replace("\\", "/")
     if not rel:
         return []
     if rel.startswith("/") or _DRIVE.match(rel):
@@ -66,7 +76,7 @@ def dest_parts(rec: Record) -> list[str] | None:
     parts = [p for p in rel.split("/") if p]
     if any(p in (".", "..") for p in parts) or len(parts) < 2:
         return None
-    if norm_key(parts[0]) != norm_key(rec.project):  # 先頭はその行の案件名
+    if norm_key(parts[0]) != norm_key(project):  # 先頭はその行の案件名
         return None
     return parts
 

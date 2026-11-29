@@ -3,6 +3,8 @@
     python -m nohin collect [-d delivery.toml] [-c config.toml] [--check-names] [--new]
     python -m nohin report  [-d delivery.toml] [-c config.toml]
     python -m nohin deliver [-d delivery.toml] [-c config.toml] [--mode list|check|overwrite]
+    python -m nohin send    [-d delivery.toml] [-c config.toml] [--mode list|check|overwrite]
+    python -m nohin pull    [-d delivery.toml] [-c config.toml] [--mode list|overwrite]
     python -m nohin restore [-d delivery.toml] [-c config.toml] No [No ...]
     python -m nohin inspect <レビュー記録表.xlsx>
 """
@@ -22,6 +24,7 @@ from .checks import check_all, sort_issues
 from .classify import build_record
 from .config import ConfigError, find_config, find_config_for_inspect, load_config, load_delivery
 from .deliver import MODES, run_deliver, run_restore
+from .exchange import PULL_MODES, SEND_MODES, run_pull, run_send
 from .fileops import STATS, reset_stats
 from .manifest import ManifestError, backup_manifest, ensure_not_open, read_manifest, save_manifest
 from .model import KIND_CL, KIND_DOC, KIND_OTHER, KIND_RV, LEVEL_INFO, Issue, Record
@@ -145,6 +148,16 @@ def cmd_deliver(args) -> int:
     return run_deliver(cfg, delivery, args.mode)
 
 
+def cmd_send(args) -> int:
+    cfg, delivery = _load(args)
+    return run_send(cfg, delivery, args.mode)
+
+
+def cmd_pull(args) -> int:
+    cfg, delivery = _load(args)
+    return run_pull(cfg, delivery, args.mode)
+
+
 def cmd_restore(args) -> int:
     cfg, delivery = _load(args)
     return run_restore(cfg, delivery, args.nos)
@@ -224,6 +237,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--mode", choices=MODES, default="list",
                    help="list: 一覧のみ（既定）/ check: 同名で内容の違うファイルがあれば止める / overwrite: 退避してから上書き")
     p.set_defaults(func=cmd_deliver)
+
+    p = sub.add_parser("send", help="取引先捺印が必要で前の工程が済んだ行を Teams に送る（既定は一覧を出すだけ）")
+    common(p)
+    p.add_argument("--mode", choices=SEND_MODES, default="list",
+                   help="list: 一覧のみ（既定）/ check: 同名で内容の違うファイルがあれば止める / overwrite: 退避してから上書き")
+    p.set_defaults(func=cmd_send)
+
+    p = sub.add_parser("pull", help="取引先から Teams に返ってきたファイルを作業元に取り込む（既定は一覧を出すだけ）")
+    common(p)
+    p.add_argument("--mode", choices=PULL_MODES, default="list",
+                   help="list: 一覧のみ（既定）/ overwrite: 原本を退避してから、返ってきたファイルで上書き")
+    p.set_defaults(func=cmd_pull)
 
     p = sub.add_parser("restore", help="納品コピーで上書きした納品先のファイルを、バックアップから戻す")
     common(p)

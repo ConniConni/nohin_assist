@@ -63,6 +63,19 @@ class ReviewTableConfig:
     header_search_rows: int = 200
 
 
+RETURN_SAME_NAME = "same_name"    # 取引先が、送ったファイルを同じ場所・同じ名前で上書きして返す
+RETURN_DIR = "return_dir"         # 取引先が、送った場所の下の返却用フォルダに置いて返す
+RETURN_MODES = (RETURN_SAME_NAME, RETURN_DIR)
+
+
+@dataclass(frozen=True)
+class ExchangeConfig:
+    """③ Teams 経由の受け渡しの設定。会社 PC で確かめるまでの仮置き（README 参照）。"""
+    return_mode: str = RETURN_SAME_NAME
+    return_dir: str = "返却"
+    settle_minutes: int = 2  # Teams 側の更新からこの分数が経つまでは、同期中とみなして取り込まない
+
+
 @dataclass(frozen=True)
 class Config:
     path: Path
@@ -76,6 +89,7 @@ class Config:
     company_name: str = ""
     review_table: ReviewTableConfig = field(default_factory=ReviewTableConfig)
     verify_hash_on_report: bool = True  # report のたびに納品先・原本のハッシュを照合するか
+    exchange: ExchangeConfig = field(default_factory=ExchangeConfig)
 
     def process_by_rv_name(self, name: str) -> Process | None:
         return next((p for p in self.processes.values() if p.rv_name == name), None)
@@ -98,6 +112,7 @@ class Delivery:
     work_dir: Path
     projects: tuple[Project, ...] = field(default_factory=tuple)
     dest_root: Path | None = None  # 納品先のルート（なければ納品先のチェックと deliver は行わない）
+    teams_root: Path | None = None  # Teams（同期フォルダ）のルート（なければ send・pull は使えない）
 
     @property
     def manifest_path(self) -> Path:
@@ -215,6 +230,17 @@ def load_config(path: str | Path) -> Config:
     if not isinstance(verify, bool):
         raise ConfigError("deliver.verify_hash_on_report は true か false で書いてください")
 
+    ex = raw.get("exchange", {})
+    return_mode = ex.get("return_mode", RETURN_SAME_NAME)
+    if return_mode not in RETURN_MODES:
+        raise ConfigError(f"exchange.return_mode は {' / '.join(RETURN_MODES)} のどれかで書いてください: {return_mode!r}")
+    return_dir = ex.get("return_dir", "返却")
+    if not isinstance(return_dir, str) or not return_dir.strip() or re.search(r'[\\/:*?"<>|]', return_dir):
+        raise ConfigError("exchange.return_dir はフォルダ名1つ（区切り文字なし）で書いてください")
+    settle = ex.get("settle_minutes", 2)
+    if not isinstance(settle, int) or isinstance(settle, bool) or settle < 0:
+        raise ConfigError("exchange.settle_minutes は0以上の整数で書いてください")
+
     return Config(
         path=path,
         layout=layout,
@@ -229,6 +255,7 @@ def load_config(path: str | Path) -> Config:
         company_name=stamp.get("company_name", ""),
         review_table=ReviewTableConfig(**rt_kwargs),
         verify_hash_on_report=verify,
+        exchange=ExchangeConfig(return_mode=return_mode, return_dir=return_dir.strip(), settle_minutes=settle),
     )
 
 
@@ -248,6 +275,10 @@ def load_delivery(path: str | Path, cfg: Config | None = None) -> Delivery:
     if not isinstance(dest_raw, str):
         raise ConfigError("delivery.dest_root はパスの文字列で書いてください")
     dest_root = resolve(dest_raw) if dest_raw.strip() else None
+    teams_raw = dv.get("teams_root", "")
+    if not isinstance(teams_raw, str):
+        raise ConfigError("delivery.teams_root はパスの文字列で書いてください")
+    teams_root = resolve(teams_raw) if teams_raw.strip() else None
 
     projects = []
     names = set()
@@ -265,7 +296,8 @@ def load_delivery(path: str | Path, cfg: Config | None = None) -> Delivery:
         projects.append(Project(name=pname, root=resolve(_require(p, "root", where)), processes=procs))
     if not projects:
         raise ConfigError("delivery.toml に [[projects]] が1つもありません")
-    return Delivery(path=path, name=name, work_dir=work_dir, projects=tuple(projects), dest_root=dest_root)
+    return Delivery(path=path, name=name, work_dir=work_dir, projects=tuple(projects), dest_root=dest_root,
+                    teams_root=teams_root)
 
 
 TOOL_DIR = Path(__file__).resolve().parent.parent

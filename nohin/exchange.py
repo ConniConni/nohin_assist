@@ -1,0 +1,483 @@
+"""③ Teams 経由の受け渡し: 取引先送付（send）と、取引先から返ってきたファイルの引き戻し（pull）。
+
+Teams は OneDrive で同期したローカルフォルダとして扱う（delivery.toml の teams_root）。
+取引先の返し方・同期の待ち時間は config.toml の [exchange] で変えられる（会社 PC で確かめるまでの仮置き）。
+
+send（作業元 → Teams）
+- list: 一覧を出すだけ。作業元・Teams・管理表のどれも変更しない（ログも書かない）。
+- check: Teams に内容の違う同名ファイルが1件でもあれば、1件も送らずに止める。
+- overwrite: Teams の内容の違うファイルを _backup に退避してから上書きする。
+作業元の原本は読むだけ。
+
+pull（Teams → 作業元）
+- list: 一覧を出すだけ。
+- overwrite: 返ってきたファイルで作業元の原本を上書きする。上書き前の原本は _backup に退避する。
+送付後に原本が変わっている行・Excel で開かれている行は取り込まない。
+"""
+
+from __future__ import annotations
+
+import shutil
+import time
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+from .config import RETURN_DIR, ConfigError, Delivery
+from .deliver import MAX_LIST, Output, _no, _print_stats
+from .fileops import CopyError, backup_file, copy_verified, dest_parts, is_editing, rel_parts, reset_stats, sha256_of
+from .manifest import ensure_not_open, read_manifest, save_manifest
+from .model import (KIND_RV, LEVEL_ERROR, STATUS_HEADERS, ST_DONE, ST_NA, ST_NG, ST_TODO, TARGET_AUTO, TARGET_CHECK,
+                    TARGET_EXCLUDE, TARGET_MANUAL, Issue, Record)
+from .refresh import refresh
+from .review_table import read_review_table
+
+SEND_MODES = ("list", "check", "overwrite")
+PULL_MODES = ("list", "overwrite")
+SEND_LABEL = "取引先送付"
+PULL_LABEL = "引き戻し"
+SEND_PREREQ = ("st_share", "st_self")  # 取引先送付より前の工程
+BLOCKING_CATEGORIES = ("元ファイルなし",)
+MTIME_FMT = "%Y-%m-%d %H:%M:%S"
+
+# 分類（send・pull 共通）
+CAT_SEND = "送付対象"
+CAT_PULL = "取り込み対象"
+CAT_MANUAL = "手で受け渡し"
+CAT_BAD_PATH = "Teams格納先が不正"
+CAT_BLOCKED = "受け渡しできない"
+CAT_PENDING = "前の工程が未"
+CAT_CHECK = "要確認"
+CAT_NOT_NEEDED = "取引先捺印が不要"
+CAT_EXCLUDE = "除外"
+CAT_SENT = "送付済"
+CAT_NOT_SENT = "未送付"
+CAT_DONE = "取引先捺印が済"
+CAT_WAITING = "未返却"
+CAT_SYNCING = "同期待ち"
+
+# Teams 側の状態（send）
+NEW, SAME, DIFF = "新規", "同じ内容", "内容が違う"
+
+
+@dataclass
+class Item:
+    rec: Record
+    cat: str
+    state: str = ""
+    path: Path | None = None   # Teams 側のファイル
+    note: str = ""
+
+
+def _now() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M")
+
+
+def _stamp() -> str:
+    return datetime.now().strftime("%Y%m%d-%H%M%S")
+
+
+def _mtime_text(path: Path) -> str:
+    return datetime.fromtimestamp(path.stat().st_mtime).strftime(MTIME_FMT)
+
+
+def _require_teams(delivery: Delivery) -> Path:
+    if delivery.teams_root is None:
+        raise ConfigError(f"delivery.toml の [delivery] に teams_root（Teams の同期フォルダ）を書いてください: {delivery.path}")
+    return delivery.teams_root
+
+
+def _parts(rec: Record) -> list[str] | None:
+    """Teams格納先の部品。Teams格納先(相対)が空なら納品先(相対)を使う。"""
+    return rel_parts(rec.teams_rel, rec.project) if rec.teams_rel.strip() else dest_parts(rec)
+
+
+def _common_skip(r: Record) -> Item | None:
+    if r.target == TARGET_EXCLUDE:
+        return Item(r, CAT_EXCLUDE)
+    if r.target == TARGET_CHECK:
+        return Item(r, CAT_CHECK)
+    if r.target not in (TARGET_AUTO, TARGET_MANUAL):
+        return Item(r, CAT_BLOCKED, note=f"対象の値「{r.target}」が不正")
+    if r.st_send == ST_NA or r.st_partner == ST_NA:
+        return Item(r, CAT_NOT_NEEDED)
+    return None
+
+
+def _blocked_ids(issues: list[Issue]) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    for i in issues:
+        if i.level == LEVEL_ERROR and i.category in BLOCKING_CATEGORIES:
+            for rid in i.row_ids:
+                out.setdefault(rid, []).append(i.category)
+    return out
+
+
+# ---------------------------------------------------------------- send
+
+def classify_send(records: list[Record], delivery: Delivery, issues: list[Issue]) -> list[Item]:
+    blocked = _blocked_ids(issues)
+    items: list[Item] = []
+    for r in records:
+        skip = _common_skip(r)
+        if skip:
+            items.append(skip)
+            continue
+        if r.st_send == ST_DONE:
+            items.append(Item(r, CAT_SENT, note=r.send_at))
+            continue
+        parts = _parts(r)
+        if not parts:
+            items.append(Item(r, CAT_BAD_PATH, note=r.teams_rel or "（Teams格納先・納品先が空）"))
+            continue
+        path = delivery.teams_root.joinpath(*parts)
+        if r.target == TARGET_MANUAL:
+            items.append(Item(r, CAT_MANUAL, path=path))
+            continue
+        pending = [STATUS_HEADERS[k] for k in SEND_PREREQ if getattr(r, k) not in (ST_DONE, ST_NA)]
+        if pending:
+            items.append(Item(r, CAT_PENDING, note="・".join(pending)))
+            continue
+        src = Path(r.src) if r.src else None
+        reasons = list(blocked.get(r.id, []))
+        if src is None or not src.is_file():
+            if "元ファイルなし" not in reasons:
+                reasons.append("元ファイルなし")
+        elif is_editing(src):
+            reasons.append("元ファイルが Excel で開かれている")
+        elif path.is_file() and is_editing(path):
+            reasons.append("Teams のファイルが Excel で開かれている")
+        if reasons:
+            items.append(Item(r, CAT_BLOCKED, path=path, note="・".join(reasons)))
+            continue
+        try:
+            state = NEW if not path.is_file() else (SAME if sha256_of(path) == sha256_of(src) else DIFF)
+        except OSError as e:
+            items.append(Item(r, CAT_BLOCKED, path=path, note=f"読めない（{type(e).__name__}: {e}）"))
+            continue
+        items.append(Item(r, CAT_SEND, state=state, path=path))
+    return items
+
+
+def _rel_of(it: Item) -> str:
+    return "/".join(_parts(it.rec) or []) or it.rec.filename
+
+
+def print_send_plan(items: list[Item], out: Output) -> None:
+    by: dict[str, list[Item]] = {}
+    for it in items:
+        by.setdefault(it.cat, []).append(it)
+    send = by.get(CAT_SEND, [])
+    counts = {s: sum(1 for i in send if i.state == s) for s in (NEW, SAME, DIFF)}
+    out(f"送付対象（自動）: {len(send)} 件")
+    out(f"  {NEW} {counts[NEW]} 件 / {SAME} {counts[SAME]} 件 / {DIFF} {counts[DIFF]} 件")
+    for it in [i for i in send if i.state == DIFF]:
+        out(f"  {_no(it.rec)}  {_rel_of(it)}  → {DIFF}（Teams に違う内容の同名ファイルがあります）")
+    rest = [i for i in send if i.state != DIFF]
+    for it in rest[:MAX_LIST]:
+        out(f"  {_no(it.rec)}  {_rel_of(it)}  → {it.state}")
+    if len(rest) > MAX_LIST:
+        out(f"  …ほか {len(rest) - MAX_LIST} 件")
+    _print_common(by, out, (CAT_MANUAL, CAT_BAD_PATH, CAT_BLOCKED))
+    out()
+    out("飛ばした行:")
+    _print_pending(by, out)
+    for cat in (CAT_SENT, CAT_CHECK, CAT_EXCLUDE, CAT_NOT_NEEDED):
+        _print_count(by, out, cat)
+
+
+def _print_common(by: dict[str, list[Item]], out: Output, cats: tuple[str, ...]) -> None:
+    for cat in cats:
+        rows = by.get(cat, [])
+        if not rows:
+            continue
+        out()
+        out(f"{cat}: {len(rows)} 件")
+        for it in rows:
+            where = f"  Teams: {_rel_of(it)}" if it.path is not None and cat == CAT_MANUAL else ""
+            out(f"  {_no(it.rec)}  {it.rec.filename}  {it.note}{where}".rstrip())
+
+
+def _print_pending(by: dict[str, list[Item]], out: Output) -> None:
+    pending = by.get(CAT_PENDING, [])
+    shown = f"（最初の{MAX_LIST}件を表示）" if len(pending) > MAX_LIST else ""
+    out(f"  {CAT_PENDING} {len(pending)} 件{shown}")
+    for it in pending[:MAX_LIST]:
+        out(f"    {_no(it.rec)}  {it.rec.filename}  （未: {it.note}）")
+
+
+def _print_count(by: dict[str, list[Item]], out: Output, cat: str) -> None:
+    rows = by.get(cat, [])
+    if cat == CAT_CHECK and rows:
+        out(f"  {cat} {len(rows)} 件  " + "、".join(f"{_no(i.rec)} {i.rec.filename}" for i in rows))
+    elif rows or cat in (CAT_CHECK, CAT_EXCLUDE):
+        out(f"  {cat} {len(rows)} 件")
+
+
+def _mark_sent(rec: Record, src: Path, parts: list[str], now: str) -> None:
+    rec.st_send, rec.send_at = ST_DONE, now
+    rec.send_size, rec.send_mtime = str(src.stat().st_size), _mtime_text(src)
+    if not rec.teams_rel.strip():
+        rec.teams_rel = "/".join(parts)
+
+
+def run_send(cfg, delivery: Delivery, mode: str) -> int:
+    started = time.monotonic()
+    reset_stats()
+    _require_teams(delivery)
+    out = Output()
+    path = delivery.manifest_path
+    records, confirmed = read_manifest(path)
+    now = _now()
+    _, issues = refresh(records, cfg, delivery, [], confirmed, now)
+    items = classify_send(records, delivery, issues)
+
+    out(f"取引先送付（モード: {mode}）")
+    out(f"管理表: {path}")
+    out(f"Teams: {delivery.teams_root}")
+    out()
+    print_send_plan(items, out)
+    out()
+
+    if mode == "list":
+        out("※ list なので何も変更していません。送るときは check か overwrite で実行してください。")
+        _print_stats(out, started)
+        return 0
+
+    ts = _stamp()
+    targets = [i for i in items if i.cat == CAT_SEND]
+    diffs = [i for i in targets if i.state == DIFF]
+    if mode == "check" and diffs:
+        out(f"Teams に内容の違う同名ファイルが {len(diffs)} 件あるため、1件も送らずに止めました。")
+        out("  内容を確かめてから、overwrite（既存のファイルを退避してから上書き）で実行してください。")
+        _print_stats(out, started)
+        out(f"ログ: {out.save(delivery.work_dir, f'send-{mode}', ts)}")
+        return 1
+
+    ensure_not_open(path)
+    backup_root = delivery.work_dir / "_backup" / f"{ts}_{SEND_LABEL}"
+    backup_root.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(path, backup_root / path.name)
+
+    done = {NEW: 0, SAME: 0, DIFF: 0}
+    failed: list[str] = []
+    for it in targets:
+        rec, dest, src, parts = it.rec, it.path, Path(it.rec.src), _parts(it.rec)
+        try:
+            if it.state == DIFF:
+                backup_file(dest, backup_root / "Teams", parts)
+            if it.state != SAME:
+                copy_verified(src, dest)
+            _mark_sent(rec, src, parts, now)
+            done[it.state] += 1
+        except (OSError, CopyError) as e:
+            rec.st_send = ST_NG
+            failed.append(f"{_no(rec)} {_rel_of(it)}: {type(e).__name__}: {e}")
+
+    summary, issues = refresh(records, cfg, delivery, [], confirmed, now)
+    save_manifest(path, records, issues, summary.rows, confirmed)
+
+    out(f"送りました: {NEW} {done[NEW]} 件、上書き（退避してから）{done[DIFF]} 件。{SAME}で済にしたもの {done[SAME]} 件")
+    if done[DIFF]:
+        out(f"上書き前の Teams のファイルの退避先: {backup_root / 'Teams'}")
+    if failed:
+        out(f"失敗して NG にした行: {len(failed)} 件")
+        for f in failed:
+            out(f"  {f}")
+    out(f"管理表を更新しました: {path}")
+    out("\n".join(summary.lines))
+    _print_stats(out, started)
+    out(f"ログ: {out.save(delivery.work_dir, f'send-{mode}', ts)}")
+    return 1 if failed else 0
+
+
+# ---------------------------------------------------------------- pull
+
+def returned_path(cfg, delivery: Delivery, parts: list[str]) -> Path:
+    """取引先が返してくるファイルの場所（[exchange] return_mode による）。"""
+    if cfg.exchange.return_mode == RETURN_DIR:
+        return delivery.teams_root.joinpath(*parts[:-1], cfg.exchange.return_dir, parts[-1])
+    return delivery.teams_root.joinpath(*parts)
+
+
+def _src_changed(rec: Record, src: Path) -> bool:
+    """送付したときから原本が変わったか（送付時のサイズ・更新日時と比べる）。"""
+    return str(src.stat().st_size) != rec.send_size.strip() or _mtime_text(src) != rec.send_mtime.strip()
+
+
+def classify_pull(records: list[Record], cfg, delivery: Delivery, issues: list[Issue],
+                  now_ts: float | None = None) -> list[Item]:
+    now_ts = time.time() if now_ts is None else now_ts
+    settle = cfg.exchange.settle_minutes * 60
+    blocked = _blocked_ids(issues)
+    items: list[Item] = []
+    for r in records:
+        skip = _common_skip(r)
+        if skip:
+            items.append(skip)
+            continue
+        if r.st_partner == ST_DONE:
+            items.append(Item(r, CAT_DONE))
+            continue
+        if r.st_send != ST_DONE:
+            items.append(Item(r, CAT_NOT_SENT))
+            continue
+        parts = _parts(r)
+        if not parts:
+            items.append(Item(r, CAT_BAD_PATH, note=r.teams_rel or "（Teams格納先・納品先が空）"))
+            continue
+        path = returned_path(cfg, delivery, parts)
+        if r.target == TARGET_MANUAL:
+            items.append(Item(r, CAT_MANUAL, path=path))
+            continue
+        src = Path(r.src) if r.src else None
+        reasons = list(blocked.get(r.id, []))
+        if src is None or not src.is_file():
+            if "元ファイルなし" not in reasons:
+                reasons.append("元ファイルなし")
+        if reasons:
+            items.append(Item(r, CAT_BLOCKED, path=path, note="・".join(reasons)))
+            continue
+        if not path.is_file():
+            items.append(Item(r, CAT_WAITING, path=path))
+            continue
+        try:
+            if sha256_of(path) == sha256_of(src):
+                note = "取り込み済み。取引先捺印を確かめて済にしてください" if r.pull_at else "送ったときのまま"
+                items.append(Item(r, CAT_WAITING, path=path, note=note))
+                continue
+            if now_ts - path.stat().st_mtime < settle:
+                items.append(Item(r, CAT_SYNCING, path=path, note=f"更新から {cfg.exchange.settle_minutes} 分経っていない"))
+                continue
+            reasons = []
+            if _src_changed(r, src):
+                reasons.append("送付後に元ファイルが変わっている（手で確かめてください）")
+            if is_editing(src):
+                reasons.append("元ファイルが Excel で開かれている")
+            if is_editing(path):
+                reasons.append("Teams のファイルが Excel で開かれている")
+        except OSError as e:
+            items.append(Item(r, CAT_BLOCKED, path=path, note=f"読めない（{type(e).__name__}: {e}）"))
+            continue
+        if reasons:
+            items.append(Item(r, CAT_BLOCKED, path=path, note="・".join(reasons)))
+            continue
+        items.append(Item(r, CAT_PULL, path=path))
+    return items
+
+
+def print_pull_plan(items: list[Item], out: Output) -> None:
+    by: dict[str, list[Item]] = {}
+    for it in items:
+        by.setdefault(it.cat, []).append(it)
+    pull = by.get(CAT_PULL, [])
+    out(f"取り込み対象（取引先から返ってきたファイル）: {len(pull)} 件")
+    for it in pull[:MAX_LIST]:
+        out(f"  {_no(it.rec)}  {it.rec.filename}  ← {it.path}")
+    if len(pull) > MAX_LIST:
+        out(f"  …ほか {len(pull) - MAX_LIST} 件")
+    _print_common(by, out, (CAT_SYNCING, CAT_MANUAL, CAT_BAD_PATH, CAT_BLOCKED))
+    waiting = by.get(CAT_WAITING, [])
+    if waiting:
+        out()
+        out(f"{CAT_WAITING}: {len(waiting)} 件")
+        for it in waiting[:MAX_LIST]:
+            out(f"  {_no(it.rec)}  {it.rec.filename}" + (f"  （{it.note}）" if it.note else ""))
+        if len(waiting) > MAX_LIST:
+            out(f"  …ほか {len(waiting) - MAX_LIST} 件")
+    out()
+    out("飛ばした行:")
+    for cat in (CAT_NOT_SENT, CAT_DONE, CAT_CHECK, CAT_EXCLUDE, CAT_NOT_NEEDED):
+        _print_count(by, out, cat)
+
+
+def partner_stamp_state(rec: Record, cfg) -> tuple[str, str]:
+    """取り込んだあとの取引先捺印のステータスと、その理由。
+
+    レビュー記録表は、取引先印の列の文字がすべての指摘（捺印不要を除く）に入っていれば済。
+    印影が画像のときや列がないときは判定できないので、未のまま人が確かめる。
+    ドキュメント・チェックリストは、返ってきたことをもって済とする（仮）。
+    """
+    if rec.kind != KIND_RV:
+        return ST_DONE, ""
+    try:
+        res = read_review_table(rec.src, cfg.review_table)
+    except Exception as e:  # 読めなくても取り込み自体は済んでいる
+        return ST_TODO, f"記録表を読めません（{type(e).__name__}）"
+    if not res.has_table or "partner_stamp" not in res.columns:
+        return ST_TODO, "取引先印の列が見つからない"
+    if not res.required:
+        return ST_DONE, ""
+    missing = [x for x in res.required if not x.partner_mark]
+    if missing:
+        return ST_TODO, f"取引先印の欄が空の指摘 {len(missing)} 件（印影が画像なら目で確かめて済にする）"
+    return ST_DONE, ""
+
+
+def run_pull(cfg, delivery: Delivery, mode: str) -> int:
+    started = time.monotonic()
+    reset_stats()
+    _require_teams(delivery)
+    out = Output()
+    path = delivery.manifest_path
+    records, confirmed = read_manifest(path)
+    now = _now()
+    _, issues = refresh(records, cfg, delivery, [], confirmed, now)
+    items = classify_pull(records, cfg, delivery, issues)
+
+    out(f"引き戻し（モード: {mode}）")
+    out(f"管理表: {path}")
+    out(f"Teams: {delivery.teams_root}（返し方: {cfg.exchange.return_mode}）")
+    out()
+    print_pull_plan(items, out)
+    out()
+
+    if mode == "list":
+        out("※ list なので何も変更していません。取り込むときは overwrite で実行してください。")
+        _print_stats(out, started)
+        return 0
+
+    ts = _stamp()
+    targets = [i for i in items if i.cat == CAT_PULL]
+    ensure_not_open(path)
+    backup_root = delivery.work_dir / "_backup" / f"{ts}_{PULL_LABEL}"
+    backup_root.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(path, backup_root / path.name)
+
+    pulled: list[Item] = []
+    unconfirmed: list[str] = []
+    failed: list[str] = []
+    for it in targets:
+        rec, src = it.rec, Path(it.rec.src)
+        try:
+            backup_file(src, backup_root / "作業元", [rec.project, *rec.rel.split("/")])
+            copy_verified(it.path, src)
+        except (OSError, CopyError) as e:
+            rec.st_partner = ST_NG
+            failed.append(f"{_no(rec)} {rec.filename}: {type(e).__name__}: {e}")
+            continue
+        rec.pull_at = now
+        rec.st_partner, why = partner_stamp_state(rec, cfg)
+        if why:
+            unconfirmed.append(f"{_no(rec)} {rec.filename}: {why}")
+        pulled.append(it)
+
+    summary, issues = refresh(records, cfg, delivery, [], confirmed, now)
+    save_manifest(path, records, issues, summary.rows, confirmed)
+
+    out(f"取り込みました: {len(pulled)} 件（取引先捺印を済にしたもの {len(pulled) - len(unconfirmed)} 件）")
+    if pulled:
+        out(f"上書き前の原本の退避先: {backup_root / '作業元'}")
+    if unconfirmed:
+        out(f"取り込んだが、取引先捺印を未のままにした行: {len(unconfirmed)} 件")
+        for u in unconfirmed:
+            out(f"  {u}")
+    if failed:
+        out(f"失敗して NG にした行: {len(failed)} 件")
+        for f in failed:
+            out(f"  {f}")
+    out(f"管理表を更新しました: {path}")
+    out("\n".join(summary.lines))
+    _print_stats(out, started)
+    out(f"ログ: {out.save(delivery.work_dir, f'pull-{mode}', ts)}")
+    return 1 if failed else 0
