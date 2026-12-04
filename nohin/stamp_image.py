@@ -163,6 +163,24 @@ class _Fonts:
 # ---------------------------------------------------------------- 描画
 
 def render(dept: str, date_text: str, name: str, cfg: StampImageConfig, out: Path) -> StampResult:
+    img, lay, fonts = _draw(dept, date_text, name, cfg)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out, dpi=(cfg.dpi, cfg.dpi))
+    exact = fonts.path is not None and any(fonts.name.startswith(m) for m in MS_PGOTHIC_NAMES)
+    return StampResult(out, lay, fonts.name, img.size[0], exact)
+
+
+def render_png(dept: str, date_text: str, name: str, cfg: StampImageConfig) -> tuple[bytes, Layout]:
+    """印影の PNG のバイト列（Excel に貼る用）。"""
+    import io
+
+    img, lay, _ = _draw(dept, date_text, name, cfg)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG", dpi=(cfg.dpi, cfg.dpi))
+    return buf.getvalue(), lay
+
+
+def _draw(dept: str, date_text: str, name: str, cfg: StampImageConfig):
     Image, ImageDraw, _ = _pil()
     fonts = _Fonts(cfg)
     lay = layout(dept, date_text, name, cfg, fonts.measure)
@@ -181,7 +199,4 @@ def render(dept: str, date_text: str, name: str, cfg: StampImageConfig, out: Pat
     for ln in lay.lines:
         if ln.text:
             draw.text((c, c + ln.y * s), ln.text, font=fonts.get(ln.size), fill=color, anchor="mm")
-    out.parent.mkdir(parents=True, exist_ok=True)
-    img.save(out, dpi=(cfg.dpi, cfg.dpi))
-    exact = fonts.path is not None and any(fonts.name.startswith(m) for m in MS_PGOTHIC_NAMES)
-    return StampResult(out, lay, fonts.name, n, exact)
+    return img, lay, fonts

@@ -6,6 +6,7 @@
     python -m nohin send    [-d delivery.toml] [-c config.toml] [--mode list|check|overwrite]
     python -m nohin pull    [-d delivery.toml] [-c config.toml] [--mode list|overwrite]
     python -m nohin restore [-d delivery.toml] [-c config.toml] No [No ...]
+    python -m nohin stamp   [-d delivery.toml] [-c config.toml] [--mode list|overwrite]
     python -m nohin inspect <レビュー記録表.xlsx>
     python -m nohin stamp-image [-c config.toml] [--dept 所属] [--date 2026-11-30] [--name 名前] [-o 印影.png]
 """
@@ -166,6 +167,13 @@ def cmd_restore(args) -> int:
     return run_restore(cfg, delivery, args.nos)
 
 
+def cmd_stamp(args) -> int:
+    from .stamp import run_stamp
+
+    cfg, delivery = _load(args)
+    return run_stamp(cfg, delivery, args.mode)
+
+
 def cmd_inspect(args) -> int:
     """レビュー記録表1つの読み取り結果を表示する（読み取り専用）。"""
     cfg = load_config(find_config_for_inspect(args.config))
@@ -306,6 +314,12 @@ def main(argv: list[str] | None = None) -> int:
     common(p)
     p.add_argument("nos", nargs="+", type=int, metavar="No", help="管理表の No（複数可）")
     p.set_defaults(func=cmd_restore)
+
+    p = sub.add_parser("stamp", help="社内レビュー記録表の捺印欄に印影を貼る（既定は一覧を出すだけ）")
+    common(p)
+    p.add_argument("--mode", choices=("list", "overwrite"), default="list",
+                   help="list: 一覧のみ（既定）/ overwrite: 原本を退避してから印影を貼る")
+    p.set_defaults(func=cmd_stamp)
 
     p = sub.add_parser("inspect", help="レビュー記録表1つの読み取り結果を表示する（読み取り専用）")
     p.add_argument("file", help="レビュー記録表（.xlsx）")

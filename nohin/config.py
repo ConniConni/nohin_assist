@@ -91,6 +91,11 @@ class ExchangeConfig:
     settle_minutes: int = 2  # Teams 側の更新からこの分数が経つまでは、同期中とみなして取り込まない
 
 
+# 社内レビュー記録表で自社が押す欄: 行ごとの変更承認（承認者）・確認者（対応者）と、承認欄の R責任者（承認者）
+SLOT_CHANGE, SLOT_CONFIRM, SLOT_APPROVAL = "変更承認", "確認者", "R責任者"
+STAMP_SLOTS = (SLOT_CHANGE, SLOT_CONFIRM, SLOT_APPROVAL)
+
+
 @dataclass(frozen=True)
 class StampImageConfig:
     """② 自社捺印で使う印影の画像（クリップスタンプの日付印に合わせる）。大きさの単位は pt。"""
@@ -121,6 +126,7 @@ class Config:
     approver: str = ""     # 社内レビュー記録表の承認者の既定値
     company_name: str = ""
     department: str = ""   # 印影の上の段（所属）
+    stamp_slots: tuple[str, ...] = STAMP_SLOTS  # stamp で押す欄（社内レビュー記録表）
     stamp_image: StampImageConfig = field(default_factory=StampImageConfig)
     review_table: ReviewTableConfig = field(default_factory=ReviewTableConfig)
     verify_hash_on_report: bool = True  # report のたびに納品先・原本のハッシュを照合するか
@@ -284,6 +290,12 @@ def load_config(path: str | Path) -> Config:
         raise ConfigError("exchange.settle_minutes は0以上の整数で書いてください")
 
     stamp_image = _stamp_image(raw.get("stamp_image", {}))
+    slots = stamp.get("slots", list(STAMP_SLOTS))
+    if not isinstance(slots, list) or not all(isinstance(x, str) for x in slots):
+        raise ConfigError(f"stamp.slots は欄の名前のリストで書いてください（例: {list(STAMP_SLOTS)}）")
+    unknown = [x for x in slots if x not in STAMP_SLOTS]
+    if unknown:
+        raise ConfigError(f"stamp.slots に使えない名前があります: {unknown}（使えるのは {' / '.join(STAMP_SLOTS)}）")
 
     return Config(
         path=path,
@@ -298,6 +310,7 @@ def load_config(path: str | Path) -> Config:
         approver=stamp.get("approver", ""),
         company_name=stamp.get("company_name", ""),
         department=stamp.get("department", ""),
+        stamp_slots=tuple(x for x in STAMP_SLOTS if x in slots),
         stamp_image=stamp_image,
         review_table=ReviewTableConfig(**rt_kwargs),
         verify_hash_on_report=verify,

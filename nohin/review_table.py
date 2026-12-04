@@ -119,6 +119,7 @@ class ReviewTableResult:
     columns: dict[str, int] = field(default_factory=dict)          # 役割 → 列番号
     headers: list[tuple[int, str]] = field(default_factory=list)   # 見出しの列（下の段）: (列番号, 文字)
     approvals: list[tuple[CellRange, CellRange]] = field(default_factory=list)  # (ラベル, 枠)
+    approval_texts: list[str] = field(default_factory=list)  # 承認印の枠の左上のセルの文字（approvals と同じ順）
     rows: list[TableRow] = field(default_factory=list)
     sheets: list[str] = field(default_factory=list)
 
@@ -247,6 +248,7 @@ def read_review_table(path: str | Path, cfg: ReviewTableConfig) -> ReviewTableRe
             res.data_start = hdr.bottom + 1
             res.rows = _read_rows(ws, merged, res.data_start, hdr, cfg)
             res.approvals = _find_approvals(head[:hdr.top - 1], merged, cfg)
+            res.approval_texts = [_text_at(head, box[0], box[1]) for _, box in res.approvals]
             break
     finally:
         wb.close()
@@ -303,6 +305,12 @@ def _read_rows(ws, merged: _Merged, start: int, hdr: _Header, cfg: ReviewTableCo
             confirm=slot(cols["confirm_stamp"], marks[1], cols["done_date"]),
         ))
     return out
+
+
+def _text_at(rows: list[tuple], row: int, col: int) -> str:
+    if row - 1 < len(rows) and col - 1 < len(rows[row - 1]):
+        return norm(rows[row - 1][col - 1])
+    return ""
 
 
 def _find_approvals(rows: list[tuple], merged: _Merged, cfg: ReviewTableConfig) -> list[tuple[CellRange, CellRange]]:
