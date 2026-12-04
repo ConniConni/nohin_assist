@@ -33,7 +33,17 @@ RV_NONE = rv_name("070", "社内", 1, "A")   # 指摘事項なし
 RV_WAIT = rv_name("030", "社内", 1, "A")   # まだ押せない（変更対象が空）
 
 
+try:
+    import PIL  # noqa: F401
+
+    HAS_PIL = True
+except ImportError:  # Pillow がない環境では、画像を作る・貼るテストを飛ばす
+    HAS_PIL = False
+
+
 def _tiny_png() -> bytes:
+    if not HAS_PIL:
+        return b""
     from PIL import Image
     buf = io.BytesIO()
     Image.new("RGBA", (4, 4), (212, 32, 32, 255)).save(buf, format="PNG")
@@ -91,6 +101,7 @@ def excel_like(path: Path) -> None:
     rewrite(path, "xl/worksheets/sheet1.xml", fn)
 
 
+@unittest.skipUnless(HAS_PIL, "Pillow がないため画像のテストを省略")
 class AddPicturesTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -159,6 +170,7 @@ class AddPicturesTest(unittest.TestCase):
         self.assertTrue(in_range(centers[1], (20, 54, 20, 57)), centers)
 
 
+@unittest.skipUnless(HAS_PIL, "Pillow がないため画像のテストを省略")
 class StampCommandTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
