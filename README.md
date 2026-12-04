@@ -109,13 +109,13 @@ Step 4 は、クリップスタンプに合わせた印影の画像を作り（`
 ### 手順 1. ツールを取り出す（GitHub からクローン）
 
 リポジトリは公開（https://github.com/ConniConni/nohin_assist）なので、GitHub へのログインは要らない。
-試す版はタグで指定する（例: `v0.4.2`）。
+試す版はタグで指定する（例: `v0.5.0`）。
 
 | 操作 | 期待結果 |
 | ---- | -------- |
 | `git --version` | `git version 2.…` が表示される。表示されない場合は Git for Windows が必要（社内で許可されているか確認する） |
-| `git clone --branch v0.4.2 https://github.com/ConniConni/nohin_assist.git C:\tools\nohin` | `C:\tools\nohin\` ができ、中に `nohin\`、`bin\`、`tests\`、`README.md` などがある。英語で「detached HEAD」の注意が出るが、決まった版を開いているという意味で問題ない |
-| `cd /d C:\tools\nohin` → `py -m nohin --help` | `usage: nohin …` の下に `納品サポートツール v0.4.2` と表示される |
+| `git clone --branch v0.5.0 https://github.com/ConniConni/nohin_assist.git C:\tools\nohin` | `C:\tools\nohin\` ができ、中に `nohin\`、`bin\`、`tests\`、`README.md` などがある。英語で「detached HEAD」の注意が出るが、決まった版を開いているという意味で問題ない |
+| `cd /d C:\tools\nohin` → `py -m nohin --help` | `usage: nohin …` の下に `納品サポートツール v0.5.0` と表示される |
 
 - パスが長くなりすぎないよう、`C:\tools\` などの浅い場所に取り出す。
 - 会社 PC ではコミット・push をしない。試行の結果はメモで持ち帰る（社内の情報が混ざらないようにするため）。
@@ -143,7 +143,7 @@ git checkout v0.4.3
 
 | 操作                                                 | 期待結果                                                                                                                                                      |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `py -m unittest discover -s tests -t .`              | 最後に `Ran 97 tests` と `OK` が表示される。Pillow が入っていない場合は `OK (skipped=6)`（画像を使うテストを飛ばす）。テストは一時フォルダの中だけで動く                                                                              |
+| `py -m unittest discover -s tests -t .`              | 最後に `Ran 110 tests` と `OK` が表示される。Pillow が入っていない場合は `OK (skipped=18)`（画像を使うテストを飛ばす）。テストは一時フォルダの中だけで動く                                                                              |
 | `py -m tests.dummy demo`                             | `ダミーを作成しました: …\demo` と表示され、`demo\src\` に案件A〜C、`demo\dest\` に納品先（前回の作業が一部残っている状態）ができる |
 | `bin\collect.bat demo\delivery.toml`                 | `管理表を保存しました`、`判定: 未完了`、`全 64 行（対象 61 / 要確認 2 / 除外 1）`、`エラー 2 件 / 警告 10 件 / 情報 4 件` と表示され、エラー・警告の内訳が続く |
 | `py -m tests.verify_demo`                            | 正誤表（[docs/デモ正誤表.md](docs/デモ正誤表.md)）と実際の管理表を突き合わせ、全項目に `○` が付いて最後に `照合結果: 50/50 件 一致` と表示される。`×` があれば期待と実際の出力が並べて表示される |

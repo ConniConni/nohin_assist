@@ -1,6 +1,6 @@
-# 会社 PC 確認チェックリスト（v0.4.2）
+# 会社 PC 確認チェックリスト（v0.5.0）
 
-v0.4.2 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2・Step 2 の納品コピー・Step 3 の Teams 経由の受け渡し・Step 4 の印影の画像）。
+v0.5.0 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2・Step 2 の納品コピー・Step 3 の Teams 経由の受け渡し・Step 4 の印影の画像と、社内レビュー記録表への捺印）。
 この版を1つ取り出せば、全部の Step を上から順に確かめられる。
 
 **使い方**
@@ -17,14 +17,14 @@ v0.4.2 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
 
 ### 0-1. ツールを取り出す
 
-- [ ] `git clone --branch v0.4.2 https://github.com/ConniConni/nohin_assist.git C:\tools\nohin`
+- [ ] `git clone --branch v0.5.0 https://github.com/ConniConni/nohin_assist.git C:\tools\nohin`
       → `C:\tools\nohin\` ができる（「detached HEAD」の注意は問題ない）
-  - すでに取り出してある場合は `cd /d C:\tools\nohin` → `git fetch --tags` → `git checkout v0.4.2`
-- [ ] `cd /d C:\tools\nohin` → `py -m nohin --help` → `納品サポートツール v0.4.2` と出る
+  - すでに取り出してある場合は `cd /d C:\tools\nohin` → `git fetch --tags` → `git checkout v0.5.0`
+- [ ] `cd /d C:\tools\nohin` → `py -m nohin --help` → `納品サポートツール v0.5.0` と出る
 - [ ] `py --version` → `Python 3.11.x` 以上
 - [ ] `py -m pip install -r requirements.txt` → `Successfully installed …`（または `Requirement already satisfied`）。**Pillow** が入る
   - 【記録】 Pillow を入れられたか（社内の制限で入らなかった場合はその旨）: ______
-- [ ] `py -m unittest discover -s tests -t .` → `Ran 97 tests` と `OK`（2〜3分かかる）
+- [ ] `py -m unittest discover -s tests -t .` → `Ran 110 tests` と `OK`（2〜3分かかる）
   - 【記録】 かかった時間: ______
 
 ### 0-2. 前の版の設定を引き継ぐ場合（v0.1.x の `config.toml` がある場合だけ）
@@ -138,7 +138,7 @@ v0.4.2 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
 
 ---
 
-## 5-2. Step 4: 社内レビュー記録表に印影を貼る（stamp。次の版から）
+## 5-2. Step 4: 社内レビュー記録表に印影を貼る（stamp）
 
 **本物の記録表では試さない。** 本物を複製して名前などを伏せたダミーで行う。
 
