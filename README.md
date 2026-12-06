@@ -562,6 +562,8 @@ Excel のファイルには何もしない（捺印欄に貼るところは、�
 
 ## 開発者向け
 
+コードのモジュール構成と読み進め方は [docs/コードリーディングガイド.md](docs/コードリーディングガイド.md) にまとめてある。
+
 ```sh
 python -m unittest discover -s tests -t .     # テスト
 python -m tests.dummy demo                    # demo/ にダミーの3案件を作る
