@@ -56,27 +56,36 @@ def norm_key(rel: str) -> str:
     return "/".join(p for p in s.split("/") if p).casefold()
 
 
-def dest_parts(rec: Record) -> list[str] | None:
-    """納品先(相対)を部品に分ける。空なら []、納品先の外を指すなら None。"""
-    return rel_parts(rec.dest_rel, rec.project)
+def dest_parts(rec: Record, delivery: Delivery) -> list[str] | None:
+    """納品先(相対)を部品に分ける。空なら []、その案件の納品先のフォルダ（dest_dir）の外を指すなら None。"""
+    return rel_parts(rec.dest_rel, delivery.project(rec.project).dest_prefix)
 
 
-def teams_parts(rec: Record) -> list[str] | None:
-    """Teams格納先(相対)を部品に分ける。決まりは納品先(相対)と同じ。"""
-    return rel_parts(rec.teams_rel, rec.project)
+def teams_parts(rec: Record, delivery: Delivery) -> list[str] | None:
+    """Teams格納先(相対)を部品に分ける。空なら納品先(相対)の dest_dir を teams_dir に置き換えて使う。
+
+    空・不正なら None（Teams格納先(相対)が不正、または空で納品先(相対)も空か不正）。
+    """
+    proj = delivery.project(rec.project)
+    if rec.teams_rel.strip():
+        return rel_parts(rec.teams_rel, proj.teams_prefix) or None
+    parts = dest_parts(rec, delivery)
+    if not parts:
+        return None
+    return proj.teams_prefix + parts[len(proj.dest_prefix):]
 
 
-def rel_parts(rel: str, project: str) -> list[str] | None:
-    """<案件名>/... の相対パスを部品に分ける。空なら []、ルートの外やほかの案件を指すなら None。"""
+def rel_parts(rel: str, prefix: list[str]) -> list[str] | None:
+    """<prefix>/... の相対パスを部品に分ける。空なら []、ルートの外や prefix の外を指すなら None。"""
     rel = rel.strip().replace("\\", "/")
     if not rel:
         return []
     if rel.startswith("/") or _DRIVE.match(rel):
         return None
     parts = [p for p in rel.split("/") if p]
-    if any(p in (".", "..") for p in parts) or len(parts) < 2:
+    if any(p in (".", "..") for p in parts) or len(parts) <= len(prefix):
         return None
-    if norm_key(parts[0]) != norm_key(project):  # 先頭はその行の案件名
+    if [norm_key(p) for p in parts[:len(prefix)]] != [norm_key(p) for p in prefix]:  # 先頭はその案件のフォルダ
         return None
     return parts
 
@@ -85,13 +94,13 @@ def dest_path(delivery: Delivery, rec: Record) -> Path | None:
     """納品先の絶対パス。dest_root がない・納品先(相対)が空・不正なら None。"""
     if delivery.dest_root is None:
         return None
-    parts = dest_parts(rec)
+    parts = dest_parts(rec, delivery)
     if not parts:
         return None
     return delivery.dest_root.joinpath(*parts)
 
 
-def suggest_dest_rel(rec: Record, cfg: Config) -> str:
+def suggest_dest_rel(rec: Record, cfg: Config, delivery: Delivery) -> str:
     """置き場所から納品先(相対)の候補を作る（表示用。管理表には書かない）。決まらなければ空。"""
     loc: Location | None = rec.extra.get("location")
     folder = rec.extra.get("folder", "")
@@ -99,10 +108,11 @@ def suggest_dest_rel(rec: Record, cfg: Config) -> str:
         return ""
     proc = cfg.processes.get(rec.extra.get("folder_code", ""))
     dest_folder = proc.folder if proc else folder
+    base = "/".join(delivery.project(rec.project).dest_prefix)
     if loc.kind == "doc":
-        return f"{rec.project}/{dest_folder}/{rec.filename}"
+        return f"{base}/{dest_folder}/{rec.filename}"
     if loc.kind == "review":
-        return f"{rec.project}/{dest_folder}/{cfg.layout.deliverable_dir}/{rec.filename}"
+        return f"{base}/{dest_folder}/{cfg.layout.deliverable_dir}/{rec.filename}"
     return ""
 
 

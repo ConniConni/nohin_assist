@@ -40,10 +40,11 @@ def check_destination(records: list[Record], cfg: Config, delivery: Delivery) ->
     for r in records:
         if r.target == TARGET_EXCLUDE:
             continue
-        parts = dest_parts(r)
+        parts = dest_parts(r, delivery)
         if parts is None:
             issues.append(Issue(LEVEL_WARN, r.project, "納品先が不正",
-                                f"納品先(相対)が案件「{r.project}」のフォルダの外を指しています: {r.dest_rel}", (r.id,)))
+                                f"納品先(相対)が案件「{r.project}」の納品先のフォルダ「{'/'.join(delivery.project(r.project).dest_prefix)}」"
+                                f"の外を指しています（列を直すか、collect --new で作り直す）: {r.dest_rel}", (r.id,)))
             continue
         if parts:
             known.add(norm_key("/".join(parts)))
@@ -94,27 +95,33 @@ def _check_row(r: Record, delivery: Delivery, verify: bool) -> list[Issue]:
 def _check_strays(records: list[Record], cfg: Config, delivery: Delivery, known: set[str]) -> list[Issue]:
     out: list[Issue] = []
     # 納品先(相対)が空の行（同じ名前のファイルが納品先にあれば案内する）
+    # 納品先のフォルダ（dest_dir）ごとに1回だけ見る（複数のアイテムが同じフォルダに入ることがある）
+    folders: dict[str, str] = {}
+    for proj in delivery.projects:
+        name = "/".join(proj.dest_prefix)
+        folders.setdefault(norm_key(name), name)
     blank: dict[tuple[str, str], list[Record]] = {}
     for r in records:
         if r.target in (TARGET_AUTO, TARGET_MANUAL) and not r.dest_rel.strip():
-            blank.setdefault((norm_key(r.project), norm_key(r.filename)), []).append(r)
-    for proj in delivery.projects:
-        base = delivery.dest_root / proj.name
+            folder = norm_key("/".join(delivery.project(r.project).dest_prefix))
+            blank.setdefault((folder, norm_key(r.filename)), []).append(r)
+    for key, folder in folders.items():
+        base = delivery.dest_root.joinpath(*folder.split("/"))
         if not base.is_dir():
             continue
         for dirpath, dirnames, filenames in os.walk(base):
             dirnames[:] = sorted(d for d in dirnames if not _ignored(d, cfg))
             for fn in sorted(filenames):
                 path = Path(dirpath) / fn
-                rel = f"{proj.name}/{path.relative_to(base).as_posix()}"
+                rel = f"{folder}/{path.relative_to(base).as_posix()}"
                 if fn.endswith(TMP_SUFFIX):
-                    out.append(Issue(LEVEL_WARN, proj.name, "一時ファイルの残り",
+                    out.append(Issue(LEVEL_WARN, folder, "一時ファイルの残り",
                                      f"コピーの途中で止まったときの一時ファイルが残っています（消してください）: {rel}"))
                     continue
                 if _ignored(fn, cfg) or norm_key(rel) in known:
                     continue
-                rows = blank.get((norm_key(proj.name), norm_key(fn)), [])
+                rows = blank.get((key, norm_key(fn)), [])
                 hint = "（同じ名前の行の納品先(相対)が空です）" if rows else ""
-                out.append(Issue(LEVEL_WARN, proj.name, "管理表にないファイル",
+                out.append(Issue(LEVEL_WARN, folder, "管理表にないファイル",
                                  f"納品先にあるのに管理表にないファイルです: {rel}{hint}", tuple(r.id for r in rows)))
     return out

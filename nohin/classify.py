@@ -125,8 +125,12 @@ def expected_location(kind: str) -> str | None:
     return {KIND_DOC: "doc", KIND_RV: "review", KIND_CL: "review"}.get(kind)
 
 
-def build_record(project_name: str, rel: str, src: str, cfg: Config, now: str) -> Record:
-    """走査したファイルから、管理表の新しい行を作る。"""
+def build_record(project_name: str, rel: str, src: str, cfg: Config, now: str,
+                 dest_dir: str = "", teams_dir: str = "") -> Record:
+    """走査したファイルから、管理表の新しい行を作る。
+
+    納品先(相対)は <dest_dir>/<工程>/…、Teams格納先(相対)は <teams_dir>/<工程>/…（空なら案件名）。
+    """
     filename = rel.rsplit("/", 1)[-1]
     rec = Record(project=project_name, filename=filename, rel=rel, src=src,
                  id=f"{project_name}/{rel}", added_at=now)
@@ -150,20 +154,21 @@ def build_record(project_name: str, rel: str, src: str, cfg: Config, now: str) -
         rule = info.doc_rule
         rec.doc_name = rule.name
         self_stamp, partner = rule.self_stamp, rule.partner_stamp
-        rec.dest_rel = f"{project_name}/{dest_folder}/{filename}"
+        under = f"{dest_folder}/{filename}"
     else:
         rr = cfg.review_record if info.kind == KIND_RV else cfg.checklist
         rec.doc_name = rr.kind
         rec.side, rec.round = info.side, info.round
         self_stamp, partner = rr.needs_self_stamp(info.side), info.side in rr.partner_stamp_sides
-        rec.dest_rel = f"{project_name}/{dest_folder}/{cfg.layout.deliverable_dir}/{filename}"
+        under = f"{dest_folder}/{cfg.layout.deliverable_dir}/{filename}"
 
+    rec.dest_rel = f"{dest_dir or project_name}/{under}"
     rec.st_self = ST_TODO if self_stamp else ST_NA
     rec.st_send = rec.st_partner = ST_TODO if partner else ST_NA
     rec.st_copy = ST_TODO
     # 指摘展開は社外レビュー記録表だけ（指摘を書いた時点で取引先に展開する）
     rec.st_share = ST_TODO if info.kind == KIND_RV and partner else ST_NA
-    rec.teams_rel = rec.dest_rel if partner else ""
+    rec.teams_rel = f"{teams_dir or project_name}/{under}" if partner else ""
     rec.handler = cfg.handler if self_stamp else ""
     # 承認欄に自社が押すのは、取引先に展開しない（社内）レビュー記録表だけ
     rec.approver = cfg.approver if info.kind == KIND_RV and not partner else ""

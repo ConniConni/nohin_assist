@@ -26,7 +26,7 @@ from pathlib import Path
 
 from .config import RETURN_DIR, ConfigError, Delivery
 from .deliver import MAX_LIST, Output, _no, _print_stats
-from .fileops import CopyError, backup_file, copy_verified, dest_parts, is_editing, rel_parts, reset_stats, sha256_of
+from .fileops import CopyError, backup_file, copy_verified, is_editing, reset_stats, sha256_of, teams_parts
 from .manifest import ensure_not_open, read_manifest, save_manifest
 from .model import (KIND_RV, LEVEL_ERROR, STATUS_HEADERS, ST_DONE, ST_NA, ST_NG, ST_TODO, TARGET_AUTO, TARGET_CHECK,
                     TARGET_EXCLUDE, TARGET_MANUAL, Issue, Record)
@@ -68,6 +68,7 @@ class Item:
     cat: str
     state: str = ""
     path: Path | None = None   # Teams 側のファイル
+    parts: list[str] | None = None  # Teams 側のファイルの teams_root からの部品
     note: str = ""
 
 
@@ -89,9 +90,19 @@ def _require_teams(delivery: Delivery) -> Path:
     return delivery.teams_root
 
 
-def _parts(rec: Record) -> list[str] | None:
-    """Teams格納先の部品。Teams格納先(相対)が空なら納品先(相対)を使う。"""
-    return rel_parts(rec.teams_rel, rec.project) if rec.teams_rel.strip() else dest_parts(rec)
+def _parts(rec: Record, delivery: Delivery) -> list[str] | None:
+    """Teams格納先の部品。Teams格納先(相対)が空なら納品先(相対)を Teams のフォルダに置き換えて使う。"""
+    return teams_parts(rec, delivery)
+
+
+def _bad_path_note(r: Record, delivery: Delivery) -> str:
+    teams_dir = "/".join(delivery.project(r.project).teams_prefix)
+    if r.teams_rel.strip():
+        return (f"{r.teams_rel}（先頭が Teams のフォルダ「{teams_dir}」と違う、またはファイル名がない。"
+                "列を直すか、collect --new で作り直す）")
+    if r.dest_rel.strip():
+        return f"納品先(相対) {r.dest_rel} から Teams の場所を決められない（Teams格納先(相対)に書く）"
+    return "（Teams格納先・納品先が空）"
 
 
 def _common_skip(r: Record) -> Item | None:
@@ -128,13 +139,13 @@ def classify_send(records: list[Record], delivery: Delivery, issues: list[Issue]
         if r.st_send == ST_DONE:
             items.append(Item(r, CAT_SENT, note=r.send_at))
             continue
-        parts = _parts(r)
+        parts = _parts(r, delivery)
         if not parts:
-            items.append(Item(r, CAT_BAD_PATH, note=r.teams_rel or "（Teams格納先・納品先が空）"))
+            items.append(Item(r, CAT_BAD_PATH, note=_bad_path_note(r, delivery)))
             continue
         path = delivery.teams_root.joinpath(*parts)
         if r.target == TARGET_MANUAL:
-            items.append(Item(r, CAT_MANUAL, path=path))
+            items.append(Item(r, CAT_MANUAL, path=path, parts=parts))
             continue
         pending = [STATUS_HEADERS[k] for k in SEND_PREREQ if getattr(r, k) not in (ST_DONE, ST_NA)]
         if pending:
@@ -150,19 +161,19 @@ def classify_send(records: list[Record], delivery: Delivery, issues: list[Issue]
         elif path.is_file() and is_editing(path):
             reasons.append("Teams のファイルが Excel で開かれている")
         if reasons:
-            items.append(Item(r, CAT_BLOCKED, path=path, note="・".join(reasons)))
+            items.append(Item(r, CAT_BLOCKED, path=path, parts=parts, note="・".join(reasons)))
             continue
         if not path.parent.is_dir():
             # Teams のフォルダは取引先と共有している既存のもの。ツールでは作らない
             note = _missing_folder_note(delivery.teams_root, parts)
-            items.append(Item(r, CAT_NO_FOLDER, path=path, note=note))
+            items.append(Item(r, CAT_NO_FOLDER, path=path, parts=parts, note=note))
             continue
         try:
             state = NEW if not path.is_file() else (SAME if sha256_of(path) == sha256_of(src) else DIFF)
         except OSError as e:
-            items.append(Item(r, CAT_BLOCKED, path=path, note=f"読めない（{type(e).__name__}: {e}）"))
+            items.append(Item(r, CAT_BLOCKED, path=path, parts=parts, note=f"読めない（{type(e).__name__}: {e}）"))
             continue
-        items.append(Item(r, CAT_SEND, state=state, path=path))
+        items.append(Item(r, CAT_SEND, state=state, path=path, parts=parts))
     return items
 
 
@@ -181,7 +192,7 @@ def _missing_folder_note(root: Path, parts: list[str]) -> str:
 
 
 def _rel_of(it: Item) -> str:
-    return "/".join(_parts(it.rec) or []) or it.rec.filename
+    return "/".join(it.parts or []) or it.rec.filename
 
 
 def print_send_plan(items: list[Item], out: Output) -> None:
@@ -290,7 +301,7 @@ def run_send(cfg, delivery: Delivery, mode: str) -> int:
     done = {NEW: 0, SAME: 0, DIFF: 0}
     failed: list[str] = []
     for it in targets:
-        rec, dest, src, parts = it.rec, it.path, Path(it.rec.src), _parts(it.rec)
+        rec, dest, src, parts = it.rec, it.path, Path(it.rec.src), it.parts
         try:
             if it.state == DIFF:
                 backup_file(dest, backup_root / "Teams", parts)
@@ -353,13 +364,13 @@ def classify_pull(records: list[Record], cfg, delivery: Delivery, issues: list[I
         if r.st_send != ST_DONE:
             items.append(Item(r, CAT_NOT_SENT))
             continue
-        parts = _parts(r)
+        parts = _parts(r, delivery)
         if not parts:
-            items.append(Item(r, CAT_BAD_PATH, note=r.teams_rel or "（Teams格納先・納品先が空）"))
+            items.append(Item(r, CAT_BAD_PATH, note=_bad_path_note(r, delivery)))
             continue
         path = returned_path(cfg, delivery, parts)
         if r.target == TARGET_MANUAL:
-            items.append(Item(r, CAT_MANUAL, path=path))
+            items.append(Item(r, CAT_MANUAL, path=path, parts=parts))
             continue
         src = Path(r.src) if r.src else None
         reasons = list(blocked.get(r.id, []))
@@ -367,18 +378,18 @@ def classify_pull(records: list[Record], cfg, delivery: Delivery, issues: list[I
             if "元ファイルなし" not in reasons:
                 reasons.append("元ファイルなし")
         if reasons:
-            items.append(Item(r, CAT_BLOCKED, path=path, note="・".join(reasons)))
+            items.append(Item(r, CAT_BLOCKED, path=path, parts=parts, note="・".join(reasons)))
             continue
         if not path.is_file():
-            items.append(Item(r, CAT_WAITING, path=path))
+            items.append(Item(r, CAT_WAITING, path=path, parts=parts))
             continue
         try:
             if sha256_of(path) == sha256_of(src):
                 note = "取り込み済み。取引先捺印を確かめて済にしてください" if r.pull_at else "送ったときのまま"
-                items.append(Item(r, CAT_WAITING, path=path, note=note))
+                items.append(Item(r, CAT_WAITING, path=path, parts=parts, note=note))
                 continue
             if now_ts - path.stat().st_mtime < settle:
-                items.append(Item(r, CAT_SYNCING, path=path, note=f"更新から {cfg.exchange.settle_minutes} 分経っていない"))
+                items.append(Item(r, CAT_SYNCING, path=path, parts=parts, note=f"更新から {cfg.exchange.settle_minutes} 分経っていない"))
                 continue
             reasons = []
             if _src_changed(r, src):
@@ -388,12 +399,12 @@ def classify_pull(records: list[Record], cfg, delivery: Delivery, issues: list[I
             if is_editing(path):
                 reasons.append("Teams のファイルが Excel で開かれている")
         except OSError as e:
-            items.append(Item(r, CAT_BLOCKED, path=path, note=f"読めない（{type(e).__name__}: {e}）"))
+            items.append(Item(r, CAT_BLOCKED, path=path, parts=parts, note=f"読めない（{type(e).__name__}: {e}）"))
             continue
         if reasons:
-            items.append(Item(r, CAT_BLOCKED, path=path, note="・".join(reasons)))
+            items.append(Item(r, CAT_BLOCKED, path=path, parts=parts, note="・".join(reasons)))
             continue
-        items.append(Item(r, CAT_PULL, path=path))
+        items.append(Item(r, CAT_PULL, path=path, parts=parts))
     return items
 
 

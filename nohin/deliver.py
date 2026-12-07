@@ -118,14 +118,14 @@ def classify_rows(records: list[Record], cfg, delivery: Delivery, issues: list[I
         if r.st_copy == ST_NA:
             items.append(Item(r, CAT_NOT_NEEDED))
             continue
-        parts = dest_parts(r)
+        parts = dest_parts(r, delivery)
         src = Path(r.src) if r.src else None
         if parts is None:
             items.append(Item(r, CAT_BAD_DEST, note=r.dest_rel))
             continue
         if not parts:
             cat = CAT_MANUAL if r.target == TARGET_MANUAL else CAT_NO_DEST
-            sug = suggest_dest_rel(r, cfg)
+            sug = suggest_dest_rel(r, cfg, delivery)
             items.append(Item(r, cat, note=f"候補: {sug}" if sug else "候補なし"))
             continue
         dest = delivery.dest_root.joinpath(*parts)
@@ -282,7 +282,7 @@ def run_deliver(cfg, delivery: Delivery, mode: str) -> int:
                 if is_editing(dest):
                     skipped.append(f"{_no(rec)} {rec.dest_rel}（納品先が Excel で開かれています）")
                     continue
-                saved = backup_file(dest, backup_root, dest_parts(rec))
+                saved = backup_file(dest, backup_root, dest_parts(rec, delivery))
                 rec.backup = str(saved)
                 _mark_done(rec, copy_verified(src, dest), now)
             done[it.state] += 1
@@ -342,7 +342,7 @@ def run_restore(cfg, delivery: Delivery, nos: list[int]) -> int:
         if rec is None:
             refused.append(f"No.{n}: 管理表にありません")
             continue
-        parts = dest_parts(rec)
+        parts = dest_parts(rec, delivery)
         dest = dest_path(delivery, rec)
         if not parts or dest is None:
             refused.append(f"No.{n}: 納品先(相対)が空か不正です")

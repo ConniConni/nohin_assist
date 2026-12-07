@@ -145,6 +145,20 @@ class Project:
     root: Path
     processes: tuple[str, ...] = ()  # 空なら「フォルダがある工程すべて」
     allow_multiple: tuple[str, ...] = ()  # 同じ工程に複数あってよいドキュメント名（重複チェックしない）
+    dest_dir: str = ""   # 納品先でのフォルダ（dest_root からの相対。空なら name）。複数の projects で同じでよい
+    teams_dir: str = ""  # Teams でのフォルダ（teams_root からの相対。空なら name）。例: "略称/アイテム名"
+
+    @property
+    def dest_prefix(self) -> list[str]:
+        return split_dir(self.dest_dir or self.name)
+
+    @property
+    def teams_prefix(self) -> list[str]:
+        return split_dir(self.teams_dir or self.name)
+
+
+def split_dir(path: str) -> list[str]:
+    return [p for p in path.replace("\\", "/").split("/") if p]
 
 
 @dataclass(frozen=True)
@@ -159,6 +173,10 @@ class Delivery:
     @property
     def manifest_path(self) -> Path:
         return self.work_dir / f"納品管理表_{_safe_filename(self.name)}.xlsx"
+
+    def project(self, name: str) -> Project:
+        """管理表の「案件」の値から [[projects]] を引く。delivery.toml から消えた案件は name だけの既定で返す。"""
+        return next((p for p in self.projects if p.name == name), None) or Project(name=name, root=Path())
 
 
 def _safe_filename(name: str) -> str:
@@ -344,6 +362,19 @@ def _stamp_image(d: dict) -> StampImageConfig:
     return StampImageConfig(**kw)
 
 
+def _rel_dir(value, where: str) -> str:
+    """dest_dir・teams_dir: ルートからの相対フォルダ。区切りを / にそろえて返す（空ならそのまま空）。"""
+    if not isinstance(value, str):
+        raise ConfigError(f"{where} はフォルダの文字列で書いてください")
+    raw = value.strip().replace("\\", "/")
+    if raw.startswith("/") or re.match(r"^[A-Za-z]:", raw):
+        raise ConfigError(f"{where} はルート（dest_root・teams_root）からの相対で書いてください: {value}")
+    parts = split_dir(raw)
+    if any(p in (".", "..") for p in parts):
+        raise ConfigError(f"{where} に . や .. は使えません: {value}")
+    return "/".join(parts)
+
+
 def load_delivery(path: str | Path, cfg: Config | None = None) -> Delivery:
     path = Path(path).resolve()
     raw = _load_toml(path)
@@ -386,8 +417,11 @@ def load_delivery(path: str | Path, cfg: Config | None = None) -> Delivery:
             unknown = [s for s in multi if s not in doc_names]
             if unknown:
                 raise ConfigError(f"{where}.allow_multiple に config.toml の documents にない名前があります: {unknown}")
+        if not isinstance(pname, str) or not pname.strip() or re.search(r'[\\/:*?"<>|]', pname):
+            raise ConfigError(f"{where}.name は、フォルダ名に使える1つの名前で書いてください（\\ / : * ? \" < > | は使えない）: {pname}")
+        dirs = {key: _rel_dir(p.get(key, ""), f"{where}.{key}") for key in ("dest_dir", "teams_dir")}
         projects.append(Project(name=pname, root=resolve(_require(p, "root", where)), processes=procs,
-                                allow_multiple=tuple(multi)))
+                                allow_multiple=tuple(multi), **dirs))
     if not projects:
         raise ConfigError("delivery.toml に [[projects]] が1つもありません")
     return Delivery(path=path, name=name, work_dir=work_dir, projects=tuple(projects), dest_root=dest_root,
