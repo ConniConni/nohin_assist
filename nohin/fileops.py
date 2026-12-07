@@ -115,12 +115,16 @@ class CopyError(Exception):
     """コピーまたは照合に失敗した（納品先は元のまま）。"""
 
 
-def copy_verified(src: Path, dest: Path) -> str:
+def copy_verified(src: Path, dest: Path, make_dirs: bool = True) -> str:
     """src を dest へコピーしてハッシュを照合し、一致したハッシュを返す。
 
     同じフォルダの一時ファイルに書いてから置き換えるので、途中で失敗しても dest は元のまま。
+    make_dirs が False なら、コピー先のフォルダを作らない（なければ CopyError）。
     """
-    dest.parent.mkdir(parents=True, exist_ok=True)
+    if make_dirs:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+    elif not dest.parent.is_dir():
+        raise CopyError(f"コピー先のフォルダがありません: {dest.parent}")
     tmp = dest.with_name(dest.name + TMP_SUFFIX)
     try:
         shutil.copyfile(src, tmp)

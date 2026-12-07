@@ -90,6 +90,7 @@ class ExchangeTest(unittest.TestCase):
         return {str(p): p.stat().st_mtime_ns for p in files}
 
     def send_doc(self):
+        self.p(DOC_TEAMS).parent.mkdir(parents=True, exist_ok=True)  # Teams のフォルダは既にある前提
         self.edit(DOC, 自社捺印="済")
         code, out = self.send("check")
         self.assertEqual(code, 0, out)
@@ -123,6 +124,24 @@ class ExchangeTest(unittest.TestCase):
         # 送付済の行はもう一度は送らない
         code, out = self.send("list")
         self.assertIn("送付済 1 件", out)
+
+    def test_send_does_not_create_missing_folder(self):
+        self.p("teams/案件A").mkdir(parents=True)
+        self.edit(DOC, 自社捺印="済")
+        code, out = self.send("list")
+        self.assertIn("警告: Teams にフォルダなし", out)
+        self.assertIn(f"{DOC}  フォルダ 案件A/080.SD作成 がありません（案件A まではあります）", out)
+        self.assertIn("送付対象（自動）: 0 件", out)
+        code, out = self.send("overwrite")
+        self.assertEqual(code, 0, out)
+        self.assertIn("送り先のフォルダがないため送らなかった行が 1 件", out)
+        self.assertFalse(self.p("teams/案件A/080.SD作成").exists())  # フォルダを作らない
+        self.assertEqual(self.rec(DOC).st_send, "未")
+        # フォルダができれば送る
+        self.p(DOC_TEAMS).parent.mkdir()
+        code, out = self.send("check")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.p(DOC_TEAMS).read_bytes(), self.p(DOC_SRC).read_bytes())
 
     def test_send_check_stops_on_different_file(self):
         touch(self.p(DOC_TEAMS), b"other")
@@ -214,6 +233,7 @@ class ExchangeTest(unittest.TestCase):
 
     def test_pull_review_record_checks_partner_stamps(self):
         self.edit(RV, 指摘展開="済")  # 社外の記録表の自社捺印は「不要」（お客様がすべて押す）
+        self.p(RV_TEAMS).parent.mkdir(parents=True)
         code, out = self.send("check")
         self.assertEqual(code, 0, out)
         teams = self.p(RV_TEAMS)

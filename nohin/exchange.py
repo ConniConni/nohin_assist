@@ -8,6 +8,7 @@ send（作業元 → Teams）
 - check: Teams に内容の違う同名ファイルが1件でもあれば、1件も送らずに止める。
 - overwrite: Teams の内容の違うファイルを _backup に退避してから上書きする。
 作業元の原本は読むだけ。
+送り先のフォルダは取引先と共有している既存のもの。ツールでは作らず、なければその行を送らずに警告する。
 
 pull（Teams → 作業元）
 - list: 一覧を出すだけ。
@@ -45,6 +46,7 @@ CAT_SEND = "送付対象"
 CAT_PULL = "取り込み対象"
 CAT_MANUAL = "手で受け渡し"
 CAT_BAD_PATH = "Teams格納先が不正"
+CAT_NO_FOLDER = "Teams にフォルダなし"
 CAT_BLOCKED = "受け渡しできない"
 CAT_PENDING = "前の工程が未"
 CAT_CHECK = "要確認"
@@ -150,6 +152,11 @@ def classify_send(records: list[Record], delivery: Delivery, issues: list[Issue]
         if reasons:
             items.append(Item(r, CAT_BLOCKED, path=path, note="・".join(reasons)))
             continue
+        if not path.parent.is_dir():
+            # Teams のフォルダは取引先と共有している既存のもの。ツールでは作らない
+            note = _missing_folder_note(delivery.teams_root, parts)
+            items.append(Item(r, CAT_NO_FOLDER, path=path, note=note))
+            continue
         try:
             state = NEW if not path.is_file() else (SAME if sha256_of(path) == sha256_of(src) else DIFF)
         except OSError as e:
@@ -157,6 +164,20 @@ def classify_send(records: list[Record], delivery: Delivery, issues: list[Issue]
             continue
         items.append(Item(r, CAT_SEND, state=state, path=path))
     return items
+
+
+def _missing_folder_note(root: Path, parts: list[str]) -> str:
+    """送り先のフォルダがないときの説明。どこまではあるかも添える（パスの食い違いを探す手がかり）。"""
+    folders = parts[:-1]
+    have = 0
+    while have < len(folders) and root.joinpath(*folders[:have + 1]).is_dir():
+        have += 1
+    want = "/".join(folders)
+    if not root.is_dir():
+        return f"フォルダ {want} がありません（teams_root 自体がありません）"
+    if have == 0:
+        return f"フォルダ {want} がありません（teams_root の直下に {folders[0]} がありません）"
+    return f"フォルダ {want} がありません（{'/'.join(folders[:have])} まではあります）"
 
 
 def _rel_of(it: Item) -> str:
@@ -178,6 +199,13 @@ def print_send_plan(items: list[Item], out: Output) -> None:
         out(f"  {_no(it.rec)}  {_rel_of(it)}  → {it.state}")
     if len(rest) > MAX_LIST:
         out(f"  …ほか {len(rest) - MAX_LIST} 件")
+    no_folder = by.get(CAT_NO_FOLDER, [])
+    if no_folder:
+        out()
+        out(f"警告: {CAT_NO_FOLDER}（送り先のフォルダがないため送りません。フォルダは作りません）: {len(no_folder)} 件")
+        out("  管理表の「Teams格納先(相対)」を既存のフォルダに合わせるか、Teams にフォルダがあるかを確かめてください。")
+        for it in no_folder:
+            out(f"  {_no(it.rec)}  {it.rec.filename}  {it.note}")
     _print_common(by, out, (CAT_MANUAL, CAT_BAD_PATH, CAT_BLOCKED))
     out()
     out("飛ばした行:")
@@ -267,7 +295,7 @@ def run_send(cfg, delivery: Delivery, mode: str) -> int:
             if it.state == DIFF:
                 backup_file(dest, backup_root / "Teams", parts)
             if it.state != SAME:
-                copy_verified(src, dest)
+                copy_verified(src, dest, make_dirs=False)  # 既存のフォルダにだけ置く
             _mark_sent(rec, src, parts, now)
             done[it.state] += 1
         except (OSError, CopyError) as e:
@@ -284,6 +312,9 @@ def run_send(cfg, delivery: Delivery, mode: str) -> int:
         out(f"失敗して NG にした行: {len(failed)} 件")
         for f in failed:
             out(f"  {f}")
+    no_folder = sum(1 for i in items if i.cat == CAT_NO_FOLDER)
+    if no_folder:
+        out(f"警告: Teams に送り先のフォルダがないため送らなかった行が {no_folder} 件あります（一覧の「{CAT_NO_FOLDER}」）")
     out(f"管理表を更新しました: {path}")
     out("\n".join(summary.lines))
     _print_stats(out, started)
