@@ -139,11 +139,23 @@ def _plan(r: Record, cfg) -> Plan:
     return p
 
 
+def slot_names(r: Record, cfg) -> dict[str, str]:
+    """欄ごとに押す名前。管理表の「承認者」「対応者」を優先し、空なら config.toml の [stamp] の名前を使う。
+
+    管理表の名前は collect で行を作ったときに config.toml から写す。あとから config.toml に名前を書いても
+    既存の行は空のままなので、ここで補う。
+    """
+    approver = r.approver.strip() or cfg.approver.strip()
+    handler = r.handler.strip() or cfg.handler.strip()
+    return {SLOT_CHANGE: approver, SLOT_CONFIRM: handler, SLOT_APPROVAL: approver}
+
+
 def _slots(r: Record, res: ReviewTableResult, centers, cfg) -> Plan:
     p = Plan(r, "", sheet=res.sheet)
     selected = cfg.stamp_slots
-    names = {SLOT_CHANGE: r.approver.strip(), SLOT_CONFIRM: r.handler.strip(), SLOT_APPROVAL: r.approver.strip()}
+    names = slot_names(r, cfg)
     name_col = {SLOT_CHANGE: "承認者", SLOT_CONFIRM: "対応者", SLOT_APPROVAL: "承認者"}
+    name_key = {SLOT_CHANGE: "approver", SLOT_CONFIRM: "handler", SLOT_APPROVAL: "approver"}
 
     def has_picture(rng) -> bool:
         return any(in_range(c, rng) for c in centers)
@@ -164,7 +176,7 @@ def _slots(r: Record, res: ReviewTableResult, centers, cfg) -> Plan:
             why = f"「{raw}」を日付として読めない" if raw.strip() else "空"
             p.waiting.append(f"{label}（{date_label}が{why}）")
         elif not names[role]:
-            p.waiting.append(f"{label}（管理表の「{name_col[role]}」が空）")
+            p.waiting.append(f"{label}（管理表の「{name_col[role]}」と config.toml の [stamp] {name_key[role]} が空）")
         else:
             p.stamps.append(Slot(role, where, rng, names[role], when))
 
@@ -284,6 +296,16 @@ def _mark_done(p: Plan, now: str) -> None:
     r.stamp_date = p.approval_date.isoformat() if p.approval_date else ""
 
 
+def _record_names(p: Plan) -> None:
+    """config.toml の名前で押したときは、管理表の空の「承認者」「対応者」にその名前を残す。"""
+    r = p.rec
+    for s in p.stamps:
+        if s.role == SLOT_CONFIRM and not r.handler.strip():
+            r.handler = s.name
+        elif s.role in (SLOT_CHANGE, SLOT_APPROVAL) and not r.approver.strip():
+            r.approver = s.name
+
+
 def _verify(src: Path, p: Plan, before: int, cfg) -> str:
     """貼ったあとのファイルを読み直す。問題があれば理由を返す。"""
     res = read_review_table(src, cfg.review_table)
@@ -378,6 +400,7 @@ def run_stamp(cfg, delivery: Delivery, mode: str) -> int:
                 continue
             stamped += 1
             pictures += len(p.stamps)
+            _record_names(p)
         if p.complete_after:
             _mark_done(p, now)
             done += 1

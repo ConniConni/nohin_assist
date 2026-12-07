@@ -143,7 +143,7 @@ v0.5.0 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
 **本物の記録表では試さない。** 本物を複製して名前などを伏せたダミーで行う。
 
 - [ ] `config.toml` の `[stamp]` に `handler`・`approver`・`department` を書く。`slots` がなければ `config.example.toml` からコピーする
-- [ ] 管理表を作り直す（`py -m nohin collect -d delivery.toml --new`）→ 社内レビュー記録表の行の「対応者」「承認者」に名前が入る
+- [ ] 管理表を作り直す（`py -m nohin collect -d delivery.toml --new`）→ 社内レビュー記録表の行の「対応者」「承認者」に名前が入る（作り直さなくても、列が空なら `config.toml` の名前で押す）
 - [ ] `bin\stamp.bat` → 押す欄ごとの枠・日付・名前の一覧が出て、何も変更されない
 - [ ] `bin\stamp-overwrite.bat` → `y` → `印影を貼った記録表: N 件`
 - [ ] 貼った記録表を Excel で開く → **修復のメッセージが出ない**

@@ -284,15 +284,34 @@ class StampCommandTest(unittest.TestCase):
         self.assertEqual(self.src(RV_A).read_bytes(), original)
         self.assertEqual(self.rec(RV_A).st_self, "NG")
 
-    def test_name_missing(self):
+    def clear_names(self, filename):
         wb = load_workbook(self.mpath)
         ws = wb["管理表"]
         hm = {c.value: c.column for c in ws[1]}
-        row = next(r for r in range(2, ws.max_row + 1) if ws.cell(r, hm["ファイル名"]).value == RV_A)
+        row = next(r for r in range(2, ws.max_row + 1) if ws.cell(r, hm["ファイル名"]).value == filename)
         ws.cell(row, hm["対応者"]).value = None
+        ws.cell(row, hm["承認者"]).value = None
         wb.save(self.mpath)
+
+    def test_name_falls_back_to_config(self):
+        # collect のときは config.toml に名前がなく、管理表の名前が空のまま、あとから config.toml に書いた場合
+        self.clear_names(RV_A)
         code, out = self.stamp()
-        self.assertIn("No.1 確認者（管理表の「対応者」が空）", out)
+        self.assertIn(f"{RV_A}  変更承認 2・確認者 2・R責任者 1", out)
+        self.assertIn("No.1 確認者: 枠 BY20:CB20  2026-11-18  佐藤", out)
+        self.assertEqual(self.rec(RV_A).handler, "")  # list では管理表を変えない
+        code, out = self.stamp("overwrite")
+        self.assertEqual(code, 0, out)
+        r = self.rec(RV_A)
+        self.assertEqual((r.st_self, r.handler, r.approver), ("済", "佐藤", "山田"))  # 押した名前を管理表に残す
+
+    def test_name_missing(self):
+        self.clear_names(RV_A)
+        cfg = self.demo / "config.toml"
+        text = cfg.read_text(encoding="utf-8").replace('handler = "佐藤"', 'handler = ""')
+        cfg.write_text(text, encoding="utf-8")
+        code, out = self.stamp()
+        self.assertIn("No.1 確認者（管理表の「対応者」と config.toml の [stamp] handler が空）", out)
 
 
 class StampDateTest(unittest.TestCase):
