@@ -30,6 +30,11 @@ FILL_HEADER = PatternFill("solid", fgColor="E7E6E6")
 FILL_DONE = PatternFill("solid", fgColor="C6EFCE")
 FILL_NG = PatternFill("solid", fgColor="FFC7CE")
 FILL_CHECK = PatternFill("solid", fgColor="FFEB9C")
+# 条件付き書式の塗りつぶし。Excel は条件付き書式の単色の塗りを bgColor から読む（fgColor だけだと色なしになる）。
+# セルに直接塗る FILL_* は fgColor から読むので、条件付き書式には別に作ったこちらを使う。
+CF_FILL_DONE = PatternFill("solid", fgColor="C6EFCE", bgColor="C6EFCE")
+CF_FILL_NG = PatternFill("solid", fgColor="FFC7CE", bgColor="FFC7CE")
+CF_FILL_CHECK = PatternFill("solid", fgColor="FFEB9C", bgColor="FFEB9C")
 FONT_NA = Font(color="A6A6A6")
 FONT_BOLD = Font(bold=True)
 
@@ -161,11 +166,11 @@ def _new_workbook() -> Workbook:
     dv_status.add(st_range)
 
     cf = ws.conditional_formatting
-    cf.add(st_range, CellIsRule(operator="equal", formula=['"済"'], fill=FILL_DONE))
-    cf.add(st_range, CellIsRule(operator="equal", formula=['"NG"'], fill=FILL_NG))
+    cf.add(st_range, CellIsRule(operator="equal", formula=['"済"'], fill=CF_FILL_DONE))
+    cf.add(st_range, CellIsRule(operator="equal", formula=['"NG"'], fill=CF_FILL_NG))
     cf.add(st_range, CellIsRule(operator="equal", formula=['"不要"'], font=FONT_NA))
     tg_range = f"{col_of('target')}2:{col_of('target')}{VALIDATION_ROWS}"
-    cf.add(tg_range, CellIsRule(operator="equal", formula=['"要確認"'], fill=FILL_CHECK))
+    cf.add(tg_range, CellIsRule(operator="equal", formula=['"要確認"'], fill=CF_FILL_CHECK))
     cf.add(tg_range, CellIsRule(operator="equal", formula=['"除外"'], font=FONT_NA))
     ws.column_dimensions[col_of("warning")].font = Font(color="C00000")
 
@@ -184,6 +189,7 @@ def save_manifest(path: Path, records: list[Record], issues: list[Issue], summar
     path.parent.mkdir(parents=True, exist_ok=True)
     wb = load_workbook(path) if path.exists() else _new_workbook()
     ws = wb[SHEET_MAIN]
+    _fix_cf_fills(ws)
     hm = _header_map(ws)
     for attr, header, *_ in COLUMNS:  # 人が消した列は末尾に足し直す
         if header not in hm:
@@ -214,6 +220,17 @@ def save_manifest(path: Path, records: list[Record], issues: list[Issue], summar
     tmp = path.with_name(path.stem + ".tmp.xlsx")
     wb.save(tmp)
     tmp.replace(path)
+
+
+def _fix_cf_fills(ws) -> None:
+    """前の版で作った管理表の条件付き書式は、塗りの色が fgColor だけで Excel では色なしになる。bgColor を補う。"""
+    for cf in ws.conditional_formatting:
+        for rule in cf.rules:
+            f = rule.dxf.fill if rule.dxf else None
+            if (isinstance(f, PatternFill) and f.patternType == "solid" and f.fgColor is not None
+                    and f.fgColor.type == "rgb" and f.fgColor.rgb != "00000000"
+                    and (f.bgColor is None or (f.bgColor.type == "rgb" and f.bgColor.rgb == "00000000"))):
+                rule.dxf.fill = PatternFill("solid", fgColor=f.fgColor, bgColor=f.fgColor)
 
 
 def _replace_sheet(wb, name: str, index: int):

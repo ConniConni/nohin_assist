@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from openpyxl import load_workbook
+from openpyxl.styles import PatternFill
 
 from nohin import progress
 from nohin.cli import main
@@ -219,6 +220,35 @@ class FlowTest(unittest.TestCase):
         order = [r for r in self.issues() if r[2] == "工程順序" and str(no) in (r[4] or "")]
         self.assertEqual(len(order), 1)
         self.assertIn("指摘展開", order[0][3])
+
+    def cf_fills(self):
+        """管理表シートの条件付き書式の塗り: [(条件, fgColor, bgColor)]。"""
+        ws = load_workbook(self.mpath)["管理表"]
+        return [(r.formula[0], r.dxf.fill.fgColor.rgb, r.dxf.fill.bgColor.rgb)
+                for cf in ws.conditional_formatting for r in cf.rules if r.dxf and r.dxf.fill]
+
+    def test_conditional_fills_have_bg_color(self):
+        # Excel は条件付き書式の塗りを bgColor から読む。fgColor だけだと「条件はあるが色なし」になる
+        self.collect()
+        self.assertEqual(self.cf_fills(), [('"済"', "00C6EFCE", "00C6EFCE"), ('"NG"', "00FFC7CE", "00FFC7CE"),
+                                           ('"要確認"', "00FFEB9C", "00FFEB9C")])
+
+    def test_old_conditional_fills_are_repaired(self):
+        # 前の版で作った管理表（塗りが fgColor だけ）は、保存し直すと bgColor が補われる。条件は増えない
+        self.collect()
+        wb = load_workbook(self.mpath)
+        ws = wb["管理表"]
+        for cf in ws.conditional_formatting:
+            for r in cf.rules:
+                if r.dxf and r.dxf.fill:
+                    r.dxf.fill = PatternFill("solid", fgColor=r.dxf.fill.fgColor)
+        wb.save(self.mpath)
+        self.assertTrue(all(bg == "00000000" for _, _, bg in self.cf_fills()))
+        self.collect()
+        self.assertTrue(all(fg == bg for _, fg, bg in self.cf_fills()))
+        self.assertEqual(len(self.cf_fills()), 3)
+        ws = load_workbook(self.mpath)["管理表"]
+        self.assertEqual(sum(len(cf.rules) for cf in ws.conditional_formatting), 5)
 
     def test_locked_manifest(self):
         self.collect()
