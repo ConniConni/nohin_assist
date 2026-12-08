@@ -3,10 +3,10 @@ import io
 import tempfile
 import unittest
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 
 from nohin.cli import main
 from nohin.config import ReviewTableConfig
@@ -89,11 +89,51 @@ class ReviewTableTest(unittest.TestCase):
         self.assertEqual(len(res.strays), 1)
         self.assertFalse(res.action_done)
 
-    def test_no_findings(self):
-        res = read_review_table(self.make([]), CFG)
-        self.assertTrue(res.has_table)
-        self.assertEqual(res.findings, [])
-        self.assertIsNone(res.approval_date)
+    def test_no_findings_uses_review_date(self):
+        # 指摘なしの書き方3通り: 指摘事項・完了日などが「ー」「-」／「指摘事項なし」／表が空。どれも実施日で押す
+        dash = Finding("ー", finding_date="", item="ー", by="ー", category="ー", handling="ー", due="ー", change="ー",
+                       target="ー", change_mark="ー", result="-", person="-", done="-", confirm_mark="-")
+        mark = Finding("指摘事項なし", finding_date="", item="", by="", category="", handling="", due="", change="",
+                       target="", result="", person="", done="")
+        for rows in ([dash], [mark], []):
+            with self.subTest(rows=rows):
+                res = read_review_table(self.make(rows), CFG)
+                self.assertTrue(res.has_table)
+                self.assertEqual(res.findings, [])
+                self.assertEqual((res.review_date, res.approval_date, res.approval_date_source),
+                                 (date(2026, 11, 10), date(2026, 11, 10), "実施日"))
+        res = read_review_table(self.make([dash], extra_upper_rows=3), CFG)  # 行がずれても読める
+        self.assertEqual(res.approval_date, date(2026, 11, 10))
+
+    def test_review_date_values(self):
+        cases = [(datetime(2026, 11, 5, 9, 0), date(2026, 11, 5)), ("2026/11/5 9:00~10:00", date(2026, 11, 5)),
+                 ("２０２６年１１月５日（木）１４：００～", date(2026, 11, 5)), ("令和8年11月5日", date(2026, 11, 5)),
+                 ("11/5 9:00", None), ("", None)]
+        for held, want in cases:
+            with self.subTest(held=held):
+                res = read_review_table(self.make([], held=held), CFG)
+                self.assertEqual(res.approval_date, want)
+        self.assertEqual(read_review_table(self.make([], held=""), CFG).review_date_problem, "実施日が空")
+        self.assertIn("「11/5 9:00」を日付として読めない",
+                      read_review_table(self.make([], held="11/5 9:00"), CFG).review_date_problem)
+        custom = replace(CFG, review_date_labels=("開催日",))
+        self.assertEqual(read_review_table(self.make([]), custom).review_date_problem, "実施日のラベルが見つからない")
+
+    def test_review_date_below_label(self):
+        p = self.make([], held="")
+        wb = load_workbook(p)
+        wb["レビュー記録"]["B10"] = "2026/11/6"
+        wb.save(p)
+        self.assertEqual(read_review_table(p, CFG).approval_date, date(2026, 11, 6))
+
+    def test_no_findings_with_stray_rows_is_not_approved(self):
+        res = read_review_table(self.make([replace(COMPLETE[1], finding="")]), CFG)
+        self.assertEqual((res.findings, len(res.strays)), ([], 1))
+        self.assertIsNone(res.approval_date)  # 指摘の書き漏れかもしれないので押さない
+
+    def test_findings_do_not_use_review_date(self):
+        res = read_review_table(self.make([IN_ACTION]), CFG)
+        self.assertEqual((res.approval_date, res.approval_date_source), (None, "最も遅い完了日"))
 
     def test_fmt_sheet_is_not_read(self):
         # 「レビュー記録」に表がなければ、同じ見出しの FMT シートがあっても「表なし」

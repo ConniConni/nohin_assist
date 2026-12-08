@@ -8,6 +8,8 @@
   どちらも、その欄より左の列がすべて記入済み（「-」を含む）なら押せる。欄に「-」があればその印は不要。
 - 承認欄: 見出しより上で「R責任者」のラベルを探し、その直下のセルを承認印の枠とする。
   押せるのは、すべての指摘に完了日が入ったとき。日付は最も遅い完了日。
+  指摘がない記録表は、見出しより上の「実施日」などのラベル（review_date_labels）の右のセルの日付で押す。
+- 指摘事項の欄が「指摘事項なし」など（no_finding_marks）や「-」「ー」など（not_required_marks）の行は指摘として数えない。
 - 画像・図形: xlsx の描画 XML から一覧を取り出す（前半は inspect での表示のみ）。
 
 ファイルは保存しない。openpyxl はセルの値と結合セルの取得だけに使う。
@@ -29,7 +31,7 @@ from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 
 from .config import ReviewTableConfig
-from .dates import parse_date
+from .dates import parse_date, parse_leading_date
 
 # 行の分類
 ROW_FINDING = "指摘"
@@ -120,6 +122,7 @@ class ReviewTableResult:
     headers: list[tuple[int, str]] = field(default_factory=list)   # 見出しの列（下の段）: (列番号, 文字)
     approvals: list[tuple[CellRange, CellRange]] = field(default_factory=list)  # (ラベル, 枠)
     approval_texts: list[str] = field(default_factory=list)  # 承認印の枠の左上のセルの文字（approvals と同じ順）
+    review_dates: list[tuple[CellRange, str, date | None]] = field(default_factory=list)  # 実施日: (ラベル, 文字, 日付)
     rows: list[TableRow] = field(default_factory=list)
     sheets: list[str] = field(default_factory=list)
 
@@ -150,9 +153,39 @@ class ReviewTableResult:
         return all(r.done for r in self.findings)
 
     @property
+    def review_date(self) -> date | None:
+        """レビューの実施日。ラベルが複数あって日付が食い違うときは None。"""
+        ds = {d for _, _, d in self.review_dates if d}
+        return ds.pop() if len(ds) == 1 else None
+
+    @property
+    def review_date_problem(self) -> str:
+        """実施日が決まらない理由（決まれば空）。"""
+        if self.review_date:
+            return ""
+        if not self.review_dates:
+            return "実施日のラベルが見つからない"
+        ds = {d for _, _, d in self.review_dates if d}
+        if len(ds) > 1:
+            return "実施日が複数あり、日付が食い違う"
+        raws = "・".join(f"「{raw}」" for _, raw, _ in self.review_dates if raw)
+        return f"実施日の{raws}を日付として読めない" if raws else "実施日が空"
+
+    @property
+    def approval_date_source(self) -> str:
+        return "最も遅い完了日" if self.findings else "実施日"
+
+    @property
     def approval_date(self) -> date | None:
-        """承認欄（R責任者）に押す日付。指摘がすべて完了したときだけ。"""
-        return self.latest_date if self.findings and self.action_done else None
+        """承認欄（R責任者）に押す日付。指摘があればすべて完了したときの最も遅い完了日、指摘がなければ実施日。
+
+        指摘がなくても、指摘事項が空の行に記入がある（指摘の書き漏れかもしれない）ときは決めない。
+        """
+        if self.findings:
+            return self.latest_date if self.action_done else None
+        if self.strays:
+            return None
+        return self.review_date
 
     def bad_dates(self) -> list[tuple[TableRow, StampSlot]]:
         """押す欄なのに、日付が読めない行。"""
@@ -249,6 +282,7 @@ def read_review_table(path: str | Path, cfg: ReviewTableConfig) -> ReviewTableRe
             res.rows = _read_rows(ws, merged, res.data_start, hdr, cfg)
             res.approvals = _find_approvals(head[:hdr.top - 1], merged, cfg)
             res.approval_texts = [_text_at(head, box[0], box[1]) for _, box in res.approvals]
+            res.review_dates = _find_review_dates(head[:hdr.top - 1], merged, cfg)
             break
     finally:
         wb.close()
@@ -282,7 +316,7 @@ def _read_rows(ws, merged: _Merged, start: int, hdr: _Header, cfg: ReviewTableCo
         blank = 0
 
         finding = text[cols["finding"]]
-        if finding in no_finding:
+        if finding in no_finding or finding in na:
             kind = ROW_NO_FINDING_MARK
         elif not finding:
             kind = ROW_STRAY
@@ -324,6 +358,32 @@ def _find_approvals(rows: list[tuple], merged: _Merged, cfg: ReviewTableConfig) 
                     continue  # 結合セルの左上以外は飛ばす
                 box = merged.of(lab[2] + 1, lab[1])
                 found.append((lab, box))
+    return found
+
+
+def _find_review_dates(rows: list[tuple], merged: _Merged, cfg: ReviewTableConfig
+                       ) -> list[tuple[CellRange, str, date | None]]:
+    """実施日のラベルを探し、すぐ右のセル（空ならラベルのすぐ下のセル）の値を読む。結合セルは左上の値。"""
+    labels = {norm(x) for x in cfg.review_date_labels}
+    found = []
+
+    def raw_at(r, c):
+        return rows[r - 1][c - 1] if r - 1 < len(rows) and c - 1 < len(rows[r - 1]) else None
+
+    for r, values in enumerate(rows, start=1):
+        for c, v in enumerate(values, start=1):
+            if v is None or norm(v) not in labels:
+                continue
+            lab = merged.of(r, c)
+            if lab[:2] != (r, c):
+                continue
+            right = merged.of(lab[0], lab[3] + 1)
+            value = raw_at(right[0], right[1])
+            if not norm(value):
+                below = merged.of(lab[2] + 1, lab[1])
+                value = raw_at(below[0], below[1])
+            raw = "" if value is None else str(value)
+            found.append((lab, raw, parse_leading_date(value)))
     return found
 
 

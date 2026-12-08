@@ -210,8 +210,11 @@ def cmd_inspect(args) -> int:
                 continue
             for s in (x.change, x.confirm):
                 print(f"      {s.label}（枠 {range_label(s.range)}）: {_slot_text(s)}")
+        for lab, raw, d in res.review_dates:
+            print(f"実施日: ラベル {range_label(lab)} →「{raw}」"
+                  f"（{d.isoformat() if d else '日付として読めない'}）")
         appr = res.approval_date.isoformat() if res.approval_date else "まだ押せない"
-        print(f"承認欄の日付（最も遅い完了日）: {appr}")
+        print(f"承認欄の日付（{res.approval_date_source}）: {appr}")
         print(f"処置: {'完了' if res.action_done else '未完了'}"
               f"（指摘 {len(res.findings)} 件、完了日あり {sum(1 for x in res.findings if x.done)} 件）")
     try:

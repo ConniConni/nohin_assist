@@ -81,6 +81,10 @@ def _apply(r: Record, res: ReviewTableResult, cfg: ReviewTableConfig, internal: 
     if not findings:
         r.rv_state = RV_NO_FINDING
         out.append(Issue(LEVEL_INFO, r.project, "指摘0件", f"指摘の表に指摘がありません: {r.filename}", ids))
+        if internal and not res.strays and res.review_date_problem:
+            out.append(Issue(LEVEL_WARN, r.project, "日付なし",
+                             f"指摘がないので承認欄は実施日で押しますが、{res.review_date_problem}"
+                             f"（ラベル: {'・'.join(cfg.review_date_labels)}）: {r.filename}", ids))
     else:
         r.rv_state = RV_ACTION_DONE if res.action_done else RV_IN_PROGRESS
 

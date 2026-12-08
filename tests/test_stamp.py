@@ -213,7 +213,7 @@ class StampCommandTest(unittest.TestCase):
         code, out = self.stamp()
         self.assertEqual(code, 0, out)
         self.assertIn(f"{RV_A}  変更承認 2・確認者 2・R責任者 1（押したあと自社捺印を済にする）", out)
-        self.assertIn("R責任者（指摘なしのため日付が決まらない。手で押す）", out)
+        self.assertIn(f"{RV_NONE}  R責任者 1（押したあと自社捺印を済にする）", out)  # 指摘なしは実施日で押す
         self.assertIn("No.1 変更承認（空の列: 変更対象）", out)
         self.assertEqual(self.src(RV_A).read_bytes(), before)
         self.assertFalse((self.delivery.work_dir / "_backup").exists())
@@ -230,7 +230,9 @@ class StampCommandTest(unittest.TestCase):
         self.assertTrue(r.self_at)
         saved = list((self.delivery.work_dir / "_backup").glob(f"*_自社捺印/作業元/案件A/**/{RV_A}"))
         self.assertEqual([p.read_bytes() for p in saved], [original])
-        self.assertEqual(self.rec(RV_NONE).st_self, "未")  # 指摘なしは R責任者が残る
+        r = self.rec(RV_NONE)  # 指摘なしは R責任者だけを、記録表の「日時」（実施日）で押す
+        self.assertEqual((r.st_self, r.stamp_cell, r.stamp_date), ("済", "BY4:CB6", "2026-11-10"))
+        self.assertEqual(self.names(RV_NONE), ["nohin印影 R責任者 承認欄"])
         self.assertEqual(self.names(RV_WAIT), [])
         # もう一度実行しても二重に押さない
         code, out = self.stamp("overwrite")

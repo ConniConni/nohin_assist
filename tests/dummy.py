@@ -70,6 +70,9 @@ TABLE_COLUMNS = [
 TEMPLATE_ROWS = 3  # 様式に最初からある指摘の行数
 
 
+HELD = "2026/11/10 14:10~15:00"  # 記録表の「日時」（レビューの実施日）
+
+
 def _merge(ws, r1, c1, r2, c2, value=None):
     if value is not None:
         ws[f"{c1}{r1}"] = value
@@ -77,7 +80,8 @@ def _merge(ws, r1, c1, r2, c2, value=None):
         ws.merge_cells(f"{c1}{r1}:{c2}{r2}")
 
 
-def _write_sheet(ws, findings, *, extra_upper_rows: int, with_table: bool, with_approval: bool) -> None:
+def _write_sheet(ws, findings, *, extra_upper_rows: int, with_table: bool, with_approval: bool,
+                 held=HELD) -> None:
     _merge(ws, 2, "B", 4, "W", "レビュー記録表")
     _merge(ws, 2, "X", 4, "AD", "レビュー名称")
     _merge(ws, 2, "AE", 4, "BX", "〇〇 設計レビュー")
@@ -91,7 +95,8 @@ def _write_sheet(ws, findings, *, extra_upper_rows: int, with_table: bool, with_
         ws[f"AE{5 + i}"] = f"{chr(ord('A') + i)}: 機能設計書_画面{i + 1}.xlsx"
     s = extra_upper_rows  # ずれ
     _merge(ws, 8 + s, "B", 9 + s, "F", "日時")
-    ws[f"G{8 + s}"] = "2026/11/10 14:10~15:00"
+    if held not in ("", None):
+        ws[f"G{8 + s}"] = held
     _merge(ws, 8 + s, "X", 9 + s, "AD", "出席者")
     ws[f"AE{8 + s}"] = "山田、佐藤"
     if not with_table:
@@ -126,11 +131,12 @@ def _write_sheet(ws, findings, *, extra_upper_rows: int, with_table: bool, with_
 
 
 def write_review_record(p: Path, findings=COMPLETE, *, extra_upper_rows: int = 0, with_table: bool = True,
-                        with_approval: bool = True, sheet_title: str = "レビュー記録") -> Path:
+                        with_approval: bool = True, sheet_title: str = "レビュー記録", held=HELD) -> Path:
     """文字だけが入ったレビュー記録表（レビュー記録表 FM の形の xlsx）を作る。印影はまだ入れない。
 
     シートは「レビュー記録」「説明→」「レビュー記録表FMT」「説明」。FMT は同じ見出しの空の表（読まれてはいけない）。
     上部: 承認欄（BY2:CB3「R責任者」の下の BY4:CB6）、場所・ドキュメント名称・日時・出席者。
+    held は「日時」の右（G8）の値（レビューの実施日。指摘なしの承認欄の日付になる）。
     指摘の表: 18・19行目の2段の見出し、20行目から指摘（様式の3行より多ければ行を足す）、空行のあとに備考。
     """
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -138,9 +144,10 @@ def write_review_record(p: Path, findings=COMPLETE, *, extra_upper_rows: int = 0
     ws = wb.active
     ws.title = sheet_title
     _write_sheet(ws, list(findings), extra_upper_rows=extra_upper_rows, with_table=with_table,
-                 with_approval=with_approval)
+                 with_approval=with_approval, held=held)
     wb.create_sheet("説明→")
-    _write_sheet(wb.create_sheet("レビュー記録表FMT"), [], extra_upper_rows=0, with_table=True, with_approval=True)
+    _write_sheet(wb.create_sheet("レビュー記録表FMT"), [], extra_upper_rows=0, with_table=True, with_approval=True,
+                 held="")
     wb.create_sheet("説明")["B2"] = "記入のしかた"
     wb.save(p)
     return p

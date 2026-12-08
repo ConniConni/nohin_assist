@@ -193,15 +193,14 @@ def _slots(r: Record, res: ReviewTableResult, centers, cfg) -> Plan:
     box = res.approvals[0][1]
     text = res.approval_texts[0] if res.approval_texts else ""
     p.approval = box
-    if not res.findings:
-        if text or has_picture(box):
-            p.filled += 1
-        else:
-            p.manual.append(f"{SLOT_APPROVAL}（指摘なしのため日付が決まらない。手で押す）")
-        return p
     p.approval_date = res.approval_date
-    pending = "" if res.action_done else "完了日のない指摘がある"
-    judge(SLOT_APPROVAL, "承認欄", box, text, [], res.approval_date, "", "完了日", extra_wait=pending)
+    if res.findings:
+        pending = "" if res.action_done else "完了日のない指摘がある"
+    elif res.strays:
+        pending = "指摘事項が空の行に記入がある"
+    else:  # 指摘なし: レビューの実施日で押す
+        pending = res.review_date_problem
+    judge(SLOT_APPROVAL, "承認欄", box, text, [], res.approval_date, "", res.approval_date_source, extra_wait=pending)
     return p
 
 

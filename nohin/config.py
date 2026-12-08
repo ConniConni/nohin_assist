@@ -63,6 +63,7 @@ class ReviewTableConfig:
     no_labels: tuple[str, ...] = ("No.", "No", "NO.", "番号")
     optional_labels: tuple[str, ...] = ()
     approval_labels: tuple[str, ...] = ("R責任者",)
+    review_date_labels: tuple[str, ...] = ("レビュー実施日", "実施日", "日時")
     not_required_marks: tuple[str, ...] = ("-", "ー", "―", "‐", "−", "—", "─")
     no_finding_marks: tuple[str, ...] = ("指摘事項なし", "指摘なし", "以下余白")
     blank_stop_rows: int = 5
@@ -70,8 +71,8 @@ class ReviewTableConfig:
 
 
 RT_LIST_KEYS = ("sheet_names", "finding_labels", "finding_date_labels", "change_stamp_labels", "done_date_labels",
-                "confirm_stamp_labels", "no_labels", "optional_labels", "approval_labels", "not_required_marks",
-                "no_finding_marks")
+                "confirm_stamp_labels", "no_labels", "optional_labels", "approval_labels", "review_date_labels",
+                "not_required_marks", "no_finding_marks")
 RT_REQUIRED_KEYS = ("finding_labels", "finding_date_labels", "change_stamp_labels", "done_date_labels",
                     "confirm_stamp_labels", "approval_labels")
 # v0.1.1 までの書き方（1行の見出し）。残っていると新しい既定値が効かないので止める

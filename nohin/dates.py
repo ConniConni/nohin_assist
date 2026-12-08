@@ -36,6 +36,28 @@ def parse_date(value) -> date | None:
     return None
 
 
+_YMD_HEAD = re.compile(r"(\d{4})\s*[/\-.年]\s*(\d{1,2})\s*[/\-.月]\s*(\d{1,2})(?!\d)")
+_ERA_HEAD = re.compile(r"(令和|平成|R|H)\s*(\d{1,2}|元)\s*[/\-.年]\s*(\d{1,2})\s*[/\-.月]\s*(\d{1,2})(?!\d)",
+                       re.IGNORECASE)
+
+
+def parse_leading_date(value) -> date | None:
+    """先頭の日付だけを読む（「2026/11/10 14:10~15:00」のように後ろに時刻などが続く文字に使う）。"""
+    d = parse_date(value)
+    if d or not isinstance(value, str):
+        return d
+    s = unicodedata.normalize("NFKC", value).strip()
+    m = _YMD_HEAD.match(s)
+    if m:
+        return _make(int(m[1]), int(m[2]), int(m[3]))
+    m = _ERA_HEAD.match(s)
+    if m:
+        era = m[1].upper() if len(m[1]) == 1 else m[1]
+        n = 1 if m[2] == "元" else int(m[2])
+        return _make(_ERA_BASE[era] + n, int(m[3]), int(m[4]))
+    return None
+
+
 def _make(y: int, mo: int, d: int) -> date | None:
     try:
         return date(y, mo, d)
