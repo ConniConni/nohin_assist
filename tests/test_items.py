@@ -115,13 +115,117 @@ class ItemFoldersTest(unittest.TestCase):
         self.assertIn("納品先衝突", [i[2] for i in self.issues()])
 
 
+class OwnTeamsTest(unittest.TestCase):
+    """自社の Teams（own_teams_root）にも deliver で置く。顧客は {quarter}/案件名/アイテム、自社は 案件名/{quarter}/アイテム。"""
+
+    DOC = "調査検討書_A.xlsx"
+    OWN_DOC_DIR = "own/案件名A/2026_4Q/アイテム1/030.調査"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.demo = make_demo(Path(self.tmp.name) / "demo")
+        d = self.demo / "delivery.toml"
+        text = d.read_text(encoding="utf-8")
+        text = text.replace('teams_root = "teams"\n',
+                            'teams_root = "teams/{quarter}"\nown_teams_root = "own"\nquarter = "2026_4Q"\n')
+        text = text.replace('root = "src/案件A"\n', f'root = "src/案件A"\ndest_dir = "{SIGN}"\n'
+                            'teams_dir = \'案件名A\\アイテム1\'\nown_teams_dir = \'案件名A\\{quarter}\\アイテム1\'\n')
+        d.write_text(text, encoding="utf-8")
+        self.dfile = str(d)
+        self.delivery = load_delivery(self.dfile, load_config(self.demo / "config.toml"))
+        self.mpath = self.delivery.manifest_path
+        code, out = run("collect", "-d", self.dfile)
+        self.assertEqual(code, 0, out)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def rec(self, filename):
+        return next(r for r in read_manifest(self.mpath)[0] if r.filename == filename)
+
+    def deliver(self, mode):
+        return run("deliver", "-d", self.dfile, "--mode", mode)
+
+    def test_paths_with_quarter(self):
+        self.assertEqual(self.delivery.teams_root.resolve(), (self.demo / "teams" / "2026_4Q").resolve())
+        r = self.rec(self.DOC)
+        self.assertEqual(r.teams_rel, "")  # 取引先捺印が要らないドキュメント
+        self.assertEqual(r.own_teams_rel, f"案件名A/2026_4Q/アイテム1/030.調査/{self.DOC}")
+        rv = self.rec("レビュー記録表(社外)(1回目)_調査_A.xlsx")
+        self.assertEqual(rv.teams_rel, "案件名A/アイテム1/030.調査/成果物/レビュー記録表(社外)(1回目)_調査_A.xlsx")
+        # own_teams_dir を書かない案件は案件名
+        b = self.rec("調査検討書_B.xlsx")
+        self.assertEqual(b.own_teams_rel, "案件B/030.調査/調査検討書_B.xlsx")
+
+    def test_no_own_folder_skips_row(self):
+        (self.demo / "own").mkdir()
+        code, out = self.deliver("check")
+        self.assertEqual(code, 0, out)
+        self.assertIn("警告: 自社 Teams にフォルダなし", out)
+        self.assertIn(f"{self.DOC}  フォルダ 案件名A/2026_4Q/アイテム1/030.調査 がありません（ルートの直下に 案件名A がありません）", out)
+        self.assertFalse((self.demo / "dest" / SIGN / "030.調査" / self.DOC).exists())  # 納品先にも置かない
+        self.assertFalse((self.demo / "own" / "案件名A").exists())  # フォルダは作らない
+        self.assertEqual(self.rec(self.DOC).st_copy, "未")
+
+    def test_copies_to_dest_and_own(self):
+        (self.demo / self.OWN_DOC_DIR).mkdir(parents=True)
+        code, out = self.deliver("list")
+        self.assertIn(f"{SIGN}/030.調査/{self.DOC}  → 納品先 新規・自社 Teams 新規", out)
+        code, out = self.deliver("check")
+        self.assertEqual(code, 0, out)
+        src = Path(self.rec(self.DOC).src).read_bytes()
+        self.assertEqual((self.demo / self.OWN_DOC_DIR / self.DOC).read_bytes(), src)
+        self.assertEqual((self.demo / "dest" / SIGN / "030.調査" / self.DOC).read_bytes(), src)
+        self.assertEqual(self.rec(self.DOC).st_copy, "済")
+        # 成果物のフォルダがない行は、まだ警告のまま
+        self.assertIn("030_レビューチェックリスト_調査(社内)(1回目)_A.xlsx  フォルダ 案件名A/2026_4Q/アイテム1/030.調査/成果物 がありません", out)
+
+    def test_different_file_in_own_teams(self):
+        own = self.demo / self.OWN_DOC_DIR
+        own.mkdir(parents=True)
+        (own / self.DOC).write_bytes(b"old")
+        code, out = self.deliver("check")
+        self.assertEqual(code, 1, out)
+        self.assertIn("自社 Teamsに違う内容の同名ファイルがあります", out)
+        self.assertEqual((own / self.DOC).read_bytes(), b"old")
+        code, out = self.deliver("overwrite")
+        self.assertEqual(code, 0, out)
+        self.assertEqual((own / self.DOC).read_bytes(), Path(self.rec(self.DOC).src).read_bytes())
+        saved = list((self.delivery.work_dir / "_backup").glob(
+            f"*_納品コピー/自社Teams/案件名A/2026_4Q/アイテム1/030.調査/{self.DOC}"))
+        self.assertEqual([p.read_bytes() for p in saved], [b"old"])
+
+    def test_blank_own_teams_rel_uses_own_teams_dir(self):
+        wb = load_workbook(self.mpath)
+        ws = wb["管理表"]
+        hm = {c.value: c.column for c in ws[1]}
+        row = next(r for r in range(2, ws.max_row + 1) if ws.cell(r, hm["ファイル名"]).value == self.DOC)
+        ws.cell(row, hm["自社Teams(相対)"]).value = None
+        wb.save(self.mpath)
+        (self.demo / self.OWN_DOC_DIR).mkdir(parents=True)
+        code, out = self.deliver("check")
+        self.assertEqual(code, 0, out)
+        self.assertTrue((self.demo / self.OWN_DOC_DIR / self.DOC).is_file())
+        self.assertEqual(self.rec(self.DOC).own_teams_rel, f"案件名A/2026_4Q/アイテム1/030.調査/{self.DOC}")
+
+
 class ProjectDirConfigTest(unittest.TestCase):
-    def load(self, extra: str, name: str = "案件A"):
+    def load(self, extra: str, name: str = "案件A", head: str = ""):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "delivery.toml"
-            p.write_text(f'[delivery]\nname = "x"\n\n[[projects]]\nname = "{name}"\nroot = "src"\n{extra}\n',
+            p.write_text(f'[delivery]\nname = "x"\n{head}\n[[projects]]\nname = "{name}"\nroot = "src"\n{extra}\n',
                          encoding="utf-8")
             return load_delivery(p)
+
+    def test_quarter(self):
+        dv = self.load("own_teams_dir = '案件A\\{quarter}'", head='quarter = "2026_4Q"\n')
+        self.assertEqual(dv.projects[0].own_teams_prefix, ["案件A", "2026_4Q"])
+        with self.assertRaises(ConfigError):  # quarter がない
+            self.load("teams_dir = '{quarter}\\案件A'")
+        with self.assertRaises(ConfigError):  # 使えない置き換え
+            self.load("teams_dir = '{year}\\案件A'", head='quarter = "2026_4Q"\n')
+        with self.assertRaises(ConfigError):
+            self.load("", head='quarter = "2026/4Q"\n')
 
     def test_prefixes(self):
         proj = self.load('teams_dir = \'略称\\アイテム1\\\'').projects[0]

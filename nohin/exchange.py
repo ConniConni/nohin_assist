@@ -26,7 +26,8 @@ from pathlib import Path
 
 from .config import RETURN_DIR, ConfigError, Delivery
 from .deliver import MAX_LIST, Output, _no, _print_stats
-from .fileops import CopyError, backup_file, copy_verified, is_editing, reset_stats, sha256_of, teams_parts
+from .fileops import (CopyError, backup_file, copy_verified, is_editing, missing_folder_note, reset_stats, sha256_of,
+                      teams_parts)
 from .manifest import ensure_not_open, read_manifest, save_manifest
 from .model import (KIND_RV, LEVEL_ERROR, STATUS_HEADERS, ST_DONE, ST_NA, ST_NG, ST_TODO, TARGET_AUTO, TARGET_CHECK,
                     TARGET_EXCLUDE, TARGET_MANUAL, Issue, Record)
@@ -165,7 +166,7 @@ def classify_send(records: list[Record], delivery: Delivery, issues: list[Issue]
             continue
         if not path.parent.is_dir():
             # Teams のフォルダは取引先と共有している既存のもの。ツールでは作らない
-            note = _missing_folder_note(delivery.teams_root, parts)
+            note = missing_folder_note(delivery.teams_root, parts)
             items.append(Item(r, CAT_NO_FOLDER, path=path, parts=parts, note=note))
             continue
         try:
@@ -175,20 +176,6 @@ def classify_send(records: list[Record], delivery: Delivery, issues: list[Issue]
             continue
         items.append(Item(r, CAT_SEND, state=state, path=path, parts=parts))
     return items
-
-
-def _missing_folder_note(root: Path, parts: list[str]) -> str:
-    """送り先のフォルダがないときの説明。どこまではあるかも添える（パスの食い違いを探す手がかり）。"""
-    folders = parts[:-1]
-    have = 0
-    while have < len(folders) and root.joinpath(*folders[:have + 1]).is_dir():
-        have += 1
-    want = "/".join(folders)
-    if not root.is_dir():
-        return f"フォルダ {want} がありません（teams_root 自体がありません）"
-    if have == 0:
-        return f"フォルダ {want} がありません（teams_root の直下に {folders[0]} がありません）"
-    return f"フォルダ {want} がありません（{'/'.join(folders[:have])} まではあります）"
 
 
 def _rel_of(it: Item) -> str:

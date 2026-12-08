@@ -62,7 +62,8 @@ class Record:
     src: str = ""              # 元ファイルの絶対パス
     rel: str = ""              # プロジェクトルートからの相対パス（/ 区切り）
     dest_rel: str = ""         # 納品先（相対）
-    teams_rel: str = ""        # Teams 格納先（相対）
+    teams_rel: str = ""        # Teams 格納先（相対）。顧客の Teams
+    own_teams_rel: str = ""    # 自社の Teams の置き場所（相対）
     handler: str = ""          # 対応者（行ごとの自社印）
     approver: str = ""         # 承認者（社内レビュー記録表の承認欄）
     stamp_sheet: str = ""
@@ -112,6 +113,7 @@ COLUMNS: list[tuple[str, str, int, bool]] = [
     ("rel", "相対パス", 48, True),
     ("dest_rel", "納品先(相対)", 48, True),
     ("teams_rel", "Teams格納先(相対)", 48, True),
+    ("own_teams_rel", "自社Teams(相対)", 48, True),
     ("handler", "対応者", 10, True),
     ("approver", "承認者", 10, True),
     ("stamp_sheet", "押印シート", 10, True),

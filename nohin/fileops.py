@@ -62,17 +62,25 @@ def dest_parts(rec: Record, delivery: Delivery) -> list[str] | None:
 
 
 def teams_parts(rec: Record, delivery: Delivery) -> list[str] | None:
-    """Teams格納先(相対)を部品に分ける。空なら納品先(相対)の dest_dir を teams_dir に置き換えて使う。
+    """Teams格納先(相対)（顧客の Teams）を部品に分ける。空なら納品先(相対)の dest_dir を teams_dir に置き換えて使う。
 
     空・不正なら None（Teams格納先(相対)が不正、または空で納品先(相対)も空か不正）。
     """
-    proj = delivery.project(rec.project)
-    if rec.teams_rel.strip():
-        return rel_parts(rec.teams_rel, proj.teams_prefix) or None
+    return _remap(rec, delivery, rec.teams_rel, delivery.project(rec.project).teams_prefix)
+
+
+def own_teams_parts(rec: Record, delivery: Delivery) -> list[str] | None:
+    """自社Teams(相対)を部品に分ける。空なら納品先(相対)の dest_dir を own_teams_dir に置き換えて使う。"""
+    return _remap(rec, delivery, rec.own_teams_rel, delivery.project(rec.project).own_teams_prefix)
+
+
+def _remap(rec: Record, delivery: Delivery, rel: str, prefix: list[str]) -> list[str] | None:
+    if rel.strip():
+        return rel_parts(rel, prefix) or None
     parts = dest_parts(rec, delivery)
     if not parts:
         return None
-    return proj.teams_prefix + parts[len(proj.dest_prefix):]
+    return prefix + parts[len(delivery.project(rec.project).dest_prefix):]
 
 
 def rel_parts(rel: str, prefix: list[str]) -> list[str] | None:
@@ -114,6 +122,20 @@ def suggest_dest_rel(rec: Record, cfg: Config, delivery: Delivery) -> str:
     if loc.kind == "review":
         return f"{base}/{dest_folder}/{cfg.layout.deliverable_dir}/{rec.filename}"
     return ""
+
+
+def missing_folder_note(root: Path, parts: list[str]) -> str:
+    """送り先（Teams）のフォルダがないときの説明。どこまではあるかも添える（パスの食い違いを探す手がかり）。"""
+    folders = parts[:-1]
+    have = 0
+    while have < len(folders) and root.joinpath(*folders[:have + 1]).is_dir():
+        have += 1
+    want = "/".join(folders)
+    if not root.is_dir():
+        return f"フォルダ {want} がありません（ルートのフォルダ自体がありません）"
+    if have == 0:
+        return f"フォルダ {want} がありません（ルートの直下に {folders[0]} がありません）"
+    return f"フォルダ {want} がありません（{'/'.join(folders[:have])} まではあります）"
 
 
 def is_editing(path: Path) -> bool:

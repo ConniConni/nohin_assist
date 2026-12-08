@@ -74,7 +74,8 @@ def cmd_collect(args) -> int:
     for proj in delivery.projects:
         files, iss = scan_project(proj, cfg)
         scan_issues += iss
-        dirs = ("/".join(proj.dest_prefix), "/".join(proj.teams_prefix))
+        own = "/".join(proj.own_teams_prefix) if delivery.own_teams_root else None
+        dirs = ("/".join(proj.dest_prefix), "/".join(proj.teams_prefix), own)
         built = (build_record(proj.name, f.rel, str(f.path), cfg, now, *dirs) for f in files)
         scanned_records += [r for r in built if in_scope(r)]
     order = {p.name: i for i, p in enumerate(delivery.projects)}
