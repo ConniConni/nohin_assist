@@ -221,6 +221,21 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(len(order), 1)
         self.assertIn("指摘展開", order[0][3])
 
+    def test_hand_added_row_is_not_overwritten(self):
+        # ID のない行を手で足したあとに新しいファイルが見つかっても、その行を上書きせず下に追記する
+        self.collect()
+        wb = load_workbook(self.mpath)
+        ws = wb["管理表"]
+        hm = {c.value: c.column for c in ws[1]}
+        last = max(r for r in range(2, ws.max_row + 1) if ws.cell(r, hm["ID"]).value)
+        ws.cell(last + 1, hm["ファイル名"], "手で足した行.xlsx")
+        wb.save(self.mpath)
+        touch(self.delivery.projects[0].root / "040.設計" / "機能設計書_A_画面3.xlsx")
+        self.assertIn("新規 1 件", self.collect())
+        ws = load_workbook(self.mpath)["管理表"]
+        self.assertEqual(ws.cell(last + 1, hm["ファイル名"]).value, "手で足した行.xlsx")
+        self.assertEqual(ws.cell(last + 2, hm["ファイル名"]).value, "機能設計書_A_画面3.xlsx")
+
     def cf_fills(self):
         """管理表シートの条件付き書式の塗り: [(条件, fgColor, bgColor)]。"""
         ws = load_workbook(self.mpath)["管理表"]

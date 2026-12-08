@@ -199,11 +199,15 @@ def save_manifest(path: Path, records: list[Record], issues: list[Issue], summar
 
     id_col = hm["ID"]
     row_of = {}
+    used = 1  # 何か書いてある最後の行（手で足した ID のない行も含める。その下に追記して上書きしない）
+    cols = [hm[h] for _, h, *_ in COLUMNS if h in hm and h != "No"]
     for row in range(2, ws.max_row + 1):
         v = _cell_str(ws.cell(row, id_col).value)
         if v:
             row_of[v] = row
-    next_row = max([1, *row_of.values()]) + 1
+        if v or any(_cell_str(ws.cell(row, c).value) for c in cols):
+            used = row
+    next_row = used + 1
 
     for i, rec in enumerate(records, start=1):
         rec.no = i
