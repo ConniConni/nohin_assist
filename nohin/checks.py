@@ -18,16 +18,22 @@ _LOC_LABEL = {"doc": "工程フォルダ直下", "review": "成果物/内部Rv�
 def check_all(records: list[Record], cfg: Config, delivery: Delivery, *, check_files: bool = True) -> list[Issue]:
     """records は enrich 済みであること。"""
     issues: list[Issue] = []
+    # 未着の行（まだファイルがない）は、ファイルを見るチェックをしない。あるはずのものの数え方では「ある」とみなす
     active = [r for r in records if r.target != TARGET_EXCLUDE]
-    issues += _check_each(active, cfg, check_files)
+    files = [r for r in active if not r.planned]
+    issues += _check_each(files, cfg, check_files)
     for r in records:
+        if r.planned:
+            continue
         if r.target == TARGET_EXCLUDE and r.kind == KIND_OTHER and not is_suspicious_other(r):
             issues.append(Issue(LEVEL_INFO, r.project, "規則外（対象外）",
                                 f"命名規則外のため対象外にしました: {r.rel}", (r.id,)))
     allow_multiple = {(p.name, d) for p in delivery.projects for d in p.allow_multiple}
-    issues += _check_duplicates(active, allow_multiple)
-    issues += _check_pairs_and_rounds(active)
-    issues += _check_missing(active, cfg, delivery)
+    issues += _check_duplicates(files, allow_multiple)
+    # 除外にした未着の行も「ある」とみなす（納品しないと決めたものを「ドキュメントなし」「ペア不足」にしない）
+    present = active + [r for r in records if r.planned and r.target == TARGET_EXCLUDE]
+    issues += _check_pairs_and_rounds(present)
+    issues += _check_missing(present, cfg, delivery)
     issues += _check_values_and_order(records)
     return issues
 

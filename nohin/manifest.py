@@ -8,22 +8,26 @@
 from __future__ import annotations
 
 import shutil
+from copy import copy
 from datetime import datetime
 from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.styles.cell_style import StyleArray
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
-from .model import (ATTR_TO_HEADER, COLUMNS, HEADER_TO_ATTR, LEVEL_ERROR, LEVEL_WARN, STATUS_KEYS, STATUSES,
-                    TARGETS, Issue, Record)
+from .model import (ATTR_TO_HEADER, COLUMNS, HEADER_TO_ATTR, LEVEL_ERROR, LEVEL_WARN, PLANNED_PREFIX, STATUS_KEYS,
+                    STATUSES, TARGETS, Issue, Record)
 
 SHEET_MAIN = "管理表"
 SHEET_SUMMARY = "サマリー"
 SHEET_ISSUES = "警告"
 VALIDATION_ROWS = 5000
+# この列のどれかに書いてあれば、ID が空でも手で足した行として読む
+HAND_HEADERS = ("案件", "工程", "種別", "文書名", "社内外", "回数", "ファイル名")
 REQUIRED_HEADERS = ("ID", "ファイル名", "対象") + tuple(ATTR_TO_HEADER[k] for k in STATUS_KEYS)
 
 FILL_HEADER = PatternFill("solid", fgColor="E7E6E6")
@@ -106,10 +110,17 @@ def read_manifest(path: Path) -> tuple[list[Record], dict[str, str]]:
 
     records = []
     seen = set()
+    hand_cols = [hm[h] for h in HAND_HEADERS if h in hm]
+    # 手で足した行に振る ID が、すでにある ID（行を挿入してずれた前回の手入力の行など）と重ならないようにする
+    taken = {_cell_str(ws.cell(row, hm["ID"]).value) for row in range(2, ws.max_row + 1)}
     for row in range(2, ws.max_row + 1):
         rid = _cell_str(ws.cell(row, hm["ID"]).value)
         if not rid:
-            continue
+            if not any(_cell_str(ws.cell(row, c).value) for c in hand_cols):
+                continue
+            rid = f"{PLANNED_PREFIX}手入力/{row}"  # 手で足した行。未着の行として扱い、保存のときにこの行へ ID を書く
+            while rid in taken or rid in seen:
+                rid += "+"
         if rid in seen:
             raise ManifestError(f"管理表の ID が重複しています（行をコピーしていませんか）: {rid}")
         seen.add(rid)
@@ -123,6 +134,7 @@ def read_manifest(path: Path) -> tuple[list[Record], dict[str, str]]:
                 setattr(rec, attr, int(v) if v.isdigit() else None)
             else:
                 setattr(rec, attr, v)
+        rec.id, rec.sheet_row = rid, row
         records.append(rec)
 
     confirmed = {}
@@ -183,8 +195,12 @@ def _new_workbook() -> Workbook:
 
 
 def save_manifest(path: Path, records: list[Record], issues: list[Issue], summary_rows: list[list],
-                  confirmed: dict[str, str] | None = None) -> None:
-    """管理表を保存する（なければ新規作成）。records の順に No を振り直す。"""
+                  confirmed: dict[str, str] | None = None, *, reorder: bool = False) -> None:
+    """管理表を保存する（なければ新規作成）。records の順に No を振り直す。
+
+    reorder なら、管理表シートの行も records の順に並べ直す（collect）。行は丸ごと動かすので、人が足した列の値や
+    セルの書式・コメントも一緒に動く。reorder でなければ行の位置は変えず、新しい行は末尾に足す。
+    """
     ensure_not_open(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     wb = load_workbook(path) if path.exists() else _new_workbook()
@@ -208,10 +224,13 @@ def save_manifest(path: Path, records: list[Record], issues: list[Issue], summar
         if v or any(_cell_str(ws.cell(row, c).value) for c in cols):
             used = row
     next_row = used + 1
+    if reorder:
+        _reorder_rows(ws, records, row_of, used)
 
     for i, rec in enumerate(records, start=1):
         rec.no = i
-        row = row_of.get(rec.id)
+        # 読んだ行に書き戻す（手で足した行の ID、未着の行に結び付けたファイルの ID はまだシートにない）
+        row = rec.sheet_row or row_of.get(rec.id)
         if row is None:
             row, next_row = next_row, next_row + 1
         for attr, header, *_ in COLUMNS:
@@ -224,6 +243,51 @@ def save_manifest(path: Path, records: list[Record], issues: list[Issue], summar
     tmp = path.with_name(path.stem + ".tmp.xlsx")
     wb.save(tmp)
     tmp.replace(path)
+
+
+def _reorder_rows(ws, records: list[Record], row_of: dict[str, int], used: int) -> None:
+    """データ行（2行目〜used）を records の順に並べ直し、各 record の sheet_row を新しい行にする。
+
+    records にない行（空でない行が残っていた場合）は、並べた行のあとに元の順で置く。空の行は詰める。
+    新しい record（まだシートにない）の行は空の行にしておき、呼び出し元が値を書く。
+    """
+    width = ws.max_column
+    snap = {}
+    for row in range(2, used + 1):
+        cells = [ws.cell(row, c) for c in range(1, width + 1)]
+        snap[row] = ([(c.value, copy(c._style), copy(c.hyperlink) if c.hyperlink else None,
+                       copy(c.comment) if c.comment else None) for c in cells],
+                     ws.row_dimensions[row].height if row in ws.row_dimensions else None)
+    order: list[int | None] = []
+    claimed = set()
+    for rec in records:
+        src = rec.sheet_row or row_of.get(rec.id)
+        if src in snap and src not in claimed:
+            claimed.add(src)
+            order.append(src)
+        else:
+            order.append(None)
+    rest = [r for r in snap if r not in claimed and any(v[0] not in (None, "") for v in snap[r][0])]
+    order += rest
+
+    last = max(used, len(order) + 1)
+    for i, src in enumerate(order, start=2):
+        cells, height = snap[src] if src is not None else ([None] * width, None)
+        for c in range(1, width + 1):
+            cell = ws.cell(i, c)
+            v = cells[c - 1]
+            if v is None:
+                cell.value, cell._style, cell.hyperlink, cell.comment = None, StyleArray(), None, None
+            else:
+                cell.value, cell._style, cell.hyperlink, cell.comment = v[0], copy(v[1]), v[2], v[3]
+        ws.row_dimensions[i].height = height
+    for i in range(len(order) + 2, last + 1):  # 詰めたあとに残る行を空にする
+        for c in range(1, width + 1):
+            cell = ws.cell(i, c)
+            cell.value, cell._style, cell.hyperlink, cell.comment = None, StyleArray(), None, None
+        ws.row_dimensions[i].height = None
+    for i, rec in enumerate(records, start=2):
+        rec.sheet_row = i
 
 
 def _fix_cf_fills(ws) -> None:

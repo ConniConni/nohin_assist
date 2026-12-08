@@ -11,6 +11,7 @@ from .checks import check_all, sort_issues
 from .classify import enrich
 from .destination import check_destination
 from .model import Issue, Record
+from .planned import check_planned, complete
 from .progress import update_review_progress
 from .report import Summary, apply_confirmations, apply_row_warnings, summarize
 
@@ -26,10 +27,11 @@ def backup_stats(work_dir: Path) -> tuple[int, int]:
 
 def refresh(records: list[Record], cfg, delivery, extra: list[Issue], confirmed: dict[str, str],
             now: str) -> tuple[Summary, list[Issue]]:
+    complete(records, cfg)
     for r in records:
         enrich(r, cfg)
     issues = (extra + update_review_progress(records, cfg, now) + check_all(records, cfg, delivery)
-              + check_destination(records, cfg, delivery))
+              + check_destination(records, cfg, delivery) + check_planned(records))
     issues = sort_issues(issues)
     apply_confirmations(issues, confirmed)
     apply_row_warnings(records, issues)

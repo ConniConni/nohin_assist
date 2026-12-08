@@ -50,12 +50,15 @@ def summarize(delivery_name: str, records: list[Record], issues: list[Issue],
     checking = [r for r in records if r.target == TARGET_CHECK]
     excluded = [r for r in records if r.target == TARGET_EXCLUDE]
     undone = [r for r in active if not is_row_done(r)]
+    waiting = [r for r in active if r.planned]
     blocking = open_issues(issues)
     lvl = Counter(i.level for i in issues if not i.confirmed)
 
     reasons = []
     if checking:
         reasons.append(f"対象が「要確認」の行が {len(checking)} 件あります（自動・手動・除外のいずれかに変更してください）")
+    if waiting:
+        reasons.append(f"まだファイルがない行（未着）が {len(waiting)} 件あります（納品しないなら「除外」にしてください）")
     if undone:
         reasons.append(f"未完了の行が {len(undone)} 件あります")
     if blocking:
@@ -80,6 +83,7 @@ def summarize(delivery_name: str, records: list[Record], issues: list[Issue],
         ["対象（自動・手動）", len(active)],
         ["要確認", len(checking)],
         ["除外", len(excluded)],
+        ["未着（まだファイルがない）", len(waiting)],
         ["完了した行", len(active) - len(undone)],
         ["エラー（未確認）", lvl.get(LEVEL_ERROR, 0)],
         ["警告（未確認）", lvl.get(LEVEL_WARN, 0)],
@@ -92,7 +96,7 @@ def summarize(delivery_name: str, records: list[Record], issues: list[Issue],
         c = Counter(getattr(r, k) for r in active)
         rows.append([STATUS_HEADERS[k], c.get(ST_DONE, 0), c.get(ST_TODO, 0), c.get(ST_NG, 0), c.get(ST_NA, 0)])
 
-    rv = [r for r in records if r.kind == KIND_RV and r.target != TARGET_EXCLUDE]
+    rv = [r for r in records if r.kind == KIND_RV and r.target != TARGET_EXCLUDE and not r.planned]
     if rv:
         rows += [[], ["■ レビュー記録表の状況", "件数"]]
         c = Counter(r.rv_state or "（未読取）" for r in rv)

@@ -38,7 +38,7 @@ def check_destination(records: list[Record], cfg: Config, delivery: Delivery) ->
     issues: list[Issue] = []
     known: set[str] = set()
     for r in records:
-        if r.target == TARGET_EXCLUDE:
+        if r.target == TARGET_EXCLUDE or r.planned:
             continue
         parts = dest_parts(r, delivery)
         if parts is None:
@@ -102,7 +102,7 @@ def _check_strays(records: list[Record], cfg: Config, delivery: Delivery, known:
         folders.setdefault(norm_key(name), name)
     blank: dict[tuple[str, str], list[Record]] = {}
     for r in records:
-        if r.target in (TARGET_AUTO, TARGET_MANUAL) and not r.dest_rel.strip():
+        if r.target in (TARGET_AUTO, TARGET_MANUAL) and not r.dest_rel.strip() and not r.planned:
             folder = norm_key("/".join(delivery.project(r.project).dest_prefix))
             blank.setdefault((folder, norm_key(r.filename)), []).append(r)
     for key, folder in folders.items():

@@ -125,6 +125,29 @@ def expected_location(kind: str) -> str | None:
     return {KIND_DOC: "doc", KIND_RV: "review", KIND_CL: "review"}.get(kind)
 
 
+def stamp_needs(kind: str, doc_name: str, side: str, cfg: Config) -> tuple[bool, bool] | None:
+    """(自社捺印がいるか, 取引先捺印がいるか)。種別・文書名が決まらなければ None。"""
+    if kind == KIND_DOC:
+        rule = next((d for d in cfg.documents if d.name == doc_name), None)
+        return (rule.self_stamp, rule.partner_stamp) if rule else None
+    if kind in (KIND_RV, KIND_CL) and side:
+        rr = cfg.review_record if kind == KIND_RV else cfg.checklist
+        return rr.needs_self_stamp(side), side in rr.partner_stamp_sides
+    return None
+
+
+def set_flow(rec: Record, cfg: Config, self_stamp: bool, partner: bool) -> None:
+    """工程ステータスの初期値と、捺印する人の名前を入れる。"""
+    rec.st_self = ST_TODO if self_stamp else ST_NA
+    rec.st_send = rec.st_partner = ST_TODO if partner else ST_NA
+    rec.st_copy = ST_TODO
+    # 指摘展開は社外レビュー記録表だけ（指摘を書いた時点で取引先に展開する）
+    rec.st_share = ST_TODO if rec.kind == KIND_RV and partner else ST_NA
+    rec.handler = cfg.handler if self_stamp else ""
+    # 承認欄に自社が押すのは、取引先に展開しない（社内）レビュー記録表だけ
+    rec.approver = cfg.approver if rec.kind == KIND_RV and not partner else ""
+
+
 def build_record(project_name: str, rel: str, src: str, cfg: Config, now: str,
                  dest_dir: str = "", teams_dir: str = "", own_teams_dir: str | None = None) -> Record:
     """走査したファイルから、管理表の新しい行を作る。
@@ -165,15 +188,8 @@ def build_record(project_name: str, rel: str, src: str, cfg: Config, now: str,
 
     rec.dest_rel = f"{dest_dir or project_name}/{under}"
     rec.own_teams_rel = f"{own_teams_dir or project_name}/{under}" if own_teams_dir is not None else ""
-    rec.st_self = ST_TODO if self_stamp else ST_NA
-    rec.st_send = rec.st_partner = ST_TODO if partner else ST_NA
-    rec.st_copy = ST_TODO
-    # 指摘展開は社外レビュー記録表だけ（指摘を書いた時点で取引先に展開する）
-    rec.st_share = ST_TODO if info.kind == KIND_RV and partner else ST_NA
+    set_flow(rec, cfg, self_stamp, partner)
     rec.teams_rel = f"{teams_dir or project_name}/{under}" if partner else ""
-    rec.handler = cfg.handler if self_stamp else ""
-    # 承認欄に自社が押すのは、取引先に展開しない（社内）レビュー記録表だけ
-    rec.approver = cfg.approver if info.kind == KIND_RV and not partner else ""
     side_ok = not (loc.kind == "review" and loc.side_dir and info.side and loc.side_dir != info.side)
     code_ok = not (info.name_code and rec.process and info.name_code != rec.process)
     good = loc.kind == expected_location(info.kind) and not info.problems and side_ok and code_ok

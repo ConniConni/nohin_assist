@@ -94,7 +94,7 @@ def is_target(r: Record) -> bool:
 def plan_rows(records: list[Record], cfg) -> list[Plan]:
     plans = []
     for r in records:
-        if not is_target(r):
+        if not is_target(r) or r.planned:  # 未着の行はまだファイルがない
             continue
         plans.append(_plan(r, cfg))
     return plans

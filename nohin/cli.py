@@ -25,6 +25,7 @@ from . import __version__
 from .checks import check_all, sort_issues
 from .classify import build_record, in_scope
 from .dates import parse_date
+from . import planned
 from .config import ConfigError, find_config, find_config_for_inspect, load_config, load_delivery
 from .deliver import MODES, run_deliver, run_restore
 from .exchange import PULL_MODES, SEND_MODES, run_pull, run_send
@@ -90,21 +91,31 @@ def cmd_collect(args) -> int:
     if path.exists() and not args.new:
         existing, confirmed = read_manifest(path)
         known = {r.id for r in existing}
-        added = [r for r in scanned_records if r.id not in known]
+        found = [r for r in scanned_records if r.id not in known]
+        bound, added = planned.bind(existing, found)
         records = existing + added
         bk = backup_manifest(path, delivery.work_dir, "collect")
-        print(f"既存の管理表に追記します（新規 {len(added)} 件）。更新前の管理表: {bk}")
+        print(f"既存の管理表に追記します（新規 {len(found)} 件。うち未着の行に結び付けた {len(bound)} 件）。"
+              f"更新前の管理表: {bk}")
+        for r in bound:
+            print(f"  未着 → 結び付けた: {r.project} {r.filename}")
     else:
         if path.exists():
             bk = backup_manifest(path, delivery.work_dir, "collect-new")
             path.unlink()
             print(f"管理表を作り直します。以前の管理表: {bk}")
         records = scanned_records
+    planned.complete(records, cfg)
+    new_planned = planned.expected(records, cfg, delivery, now)
+    records += new_planned
+    if new_planned:
+        print(f"まだファイルがない行（未着）を {len(new_planned)} 件足しました（ファイルが置かれたら collect で結び付けます）")
+    records.sort(key=_sort_key(order))  # 案件・工程ごとに並べ直す（追記した行・未着の行・手で足した行も所定の位置へ）
 
     summary, issues = _refresh(records, cfg, delivery, scan_issues, confirmed, now)
-    save_manifest(path, records, issues, summary.rows, confirmed)
+    save_manifest(path, records, issues, summary.rows, confirmed, reorder=True)
 
-    print(f"管理表を保存しました: {path}")
+    print(f"管理表を保存しました（案件・工程ごとに並べ直しました）: {path}")
     print("\n".join(summary.lines))
     _print_issues(issues)
     _print_stats(started)

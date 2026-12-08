@@ -18,6 +18,7 @@ class Process:
     folder: str
     cl_name: str
     rv_name: str
+    review_sides: tuple[str, ...] = ()  # レビューを行う社内外。collect で、まだない記録表・チェックリストの「未着」の行を作る
 
 
 @dataclass(frozen=True)
@@ -231,6 +232,18 @@ def _review_rule(d: dict, kind: str, where: str, groups: tuple[str, ...]) -> Rev
     )
 
 
+SIDES = ("社内", "社外")
+
+
+def _review_sides(value, where: str) -> tuple[str, ...]:
+    if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+        raise ConfigError(f"{where}.review_sides は文字列のリストで書いてください（例: [\"社内\", \"社外\"]）")
+    bad = [x for x in value if x not in SIDES]
+    if bad:
+        raise ConfigError(f"{where}.review_sides に使えない値があります: {bad}（{'・'.join(SIDES)} のどれか）")
+    return tuple(dict.fromkeys(value))
+
+
 def load_config(path: str | Path) -> Config:
     path = Path(path).resolve()
     raw = _load_toml(path)
@@ -255,6 +268,7 @@ def load_config(path: str | Path) -> Config:
             folder=_require(p, "folder", where),
             cl_name=_require(p, "cl_name", where),
             rv_name=_require(p, "rv_name", where),
+            review_sides=_review_sides(p.get("review_sides", []), where),
         )
         if proc.code in processes:
             raise ConfigError(f"工程番号 {proc.code} が重複しています")

@@ -84,9 +84,9 @@ class FlowTest(unittest.TestCase):
     def test_collect_detects_expected_issues(self):
         self.collect()
         cats = {(r[1], r[2]) for r in self.issues()}
-        for expected in [("案件A", "社内外不一致"), ("案件A", "ペア不足"), ("案件A", "規則外"),
+        for expected in [("案件A", "社内外不一致"), ("案件A", "未着"), ("案件A", "規則外"),
                          ("案件A", "全角括弧"), ("案件B", "回数の抜け"), ("案件C", "ドキュメント重複"),
-                         ("案件C", "ドキュメントなし")]:
+                         ("案件C", "未着")]:  # ペア不足・ドキュメントなしは、未着の行ができるので「未着」になる
             self.assertIn(expected, cats)
         # 対象工程を絞った案件で、対象外工程の行が出ないこと
         records, _ = read_manifest(self.mpath)
@@ -233,8 +233,9 @@ class FlowTest(unittest.TestCase):
         touch(self.delivery.projects[0].root / "040.設計" / "機能設計書_A_画面3.xlsx")
         self.assertIn("新規 1 件", self.collect())
         ws = load_workbook(self.mpath)["管理表"]
-        self.assertEqual(ws.cell(last + 1, hm["ファイル名"]).value, "手で足した行.xlsx")
-        self.assertEqual(ws.cell(last + 2, hm["ファイル名"]).value, "機能設計書_A_画面3.xlsx")
+        names = [ws.cell(r, hm["ファイル名"]).value for r in range(2, ws.max_row + 1)]
+        self.assertEqual(names.count("手で足した行.xlsx"), 1)  # collect が並べ直すので位置は変わるが、消えない
+        self.assertEqual(names.count("機能設計書_A_画面3.xlsx"), 1)
 
     def cf_fills(self):
         """管理表シートの条件付き書式の塗り: [(条件, fgColor, bgColor)]。"""

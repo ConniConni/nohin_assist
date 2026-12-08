@@ -34,7 +34,7 @@ def update_review_progress(records: list[Record], cfg: Config, now: str) -> list
     issues: list[Issue] = []
     partner_sides = cfg.review_record.partner_stamp_sides
     for r in records:
-        if r.kind != KIND_RV or r.target == TARGET_EXCLUDE:
+        if r.kind != KIND_RV or r.target == TARGET_EXCLUDE or r.planned:
             _clear(r)
             continue
         path = Path(r.src)

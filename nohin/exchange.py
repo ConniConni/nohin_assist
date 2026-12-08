@@ -133,6 +133,8 @@ def classify_send(records: list[Record], delivery: Delivery, issues: list[Issue]
     blocked = _blocked_ids(issues)
     items: list[Item] = []
     for r in records:
+        if r.planned:  # まだファイルがない（警告シートの「未着」に出る）
+            continue
         skip = _common_skip(r)
         if skip:
             items.append(skip)
@@ -341,6 +343,8 @@ def classify_pull(records: list[Record], cfg, delivery: Delivery, issues: list[I
     blocked = _blocked_ids(issues)
     items: list[Item] = []
     for r in records:
+        if r.planned:  # まだファイルがない（警告シートの「未着」に出る）
+            continue
         skip = _common_skip(r)
         if skip:
             items.append(skip)

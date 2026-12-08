@@ -123,6 +123,8 @@ def classify_rows(records: list[Record], cfg, delivery: Delivery, issues: list[I
                 blocked.setdefault(rid, []).append(i.category)
     items: list[Item] = []
     for r in records:
+        if r.planned:  # まだファイルがない（警告シートの「未着」に出る）
+            continue
         if r.target == TARGET_EXCLUDE:
             items.append(Item(r, CAT_EXCLUDE))
             continue

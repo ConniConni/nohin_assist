@@ -93,47 +93,56 @@ header_search_rows = 200                            # 見出し行を探す範�
 
 # ---- 工程の対応表 ----
 # code: 工程番号 / folder: フォルダ名 / cl_name: チェックリスト上の工程名 / rv_name: レビュー記録表上の工程名
+# review_sides: レビューを行う社内外。collect で、まだ置かれていないレビュー記録表とチェックリスト（1回目）の
+#   「未着」の行を管理表に作る。書かなければ作らない（[] と同じ）
 [[processes]]
 code = "030"
 folder = "030.調査"
 cl_name = "調査"
 rv_name = "調査"
+review_sides = ["社内", "社外"]
 
 [[processes]]
 code = "040"
 folder = "040.設計"
 cl_name = "設計"
 rv_name = "設計"
+review_sides = ["社内", "社外"]
 
 [[processes]]
 code = "050"
 folder = "050.製造"
 cl_name = "CD"
 rv_name = "CD"
+review_sides = ["社内"]
 
 [[processes]]
 code = "060"
 folder = "060.UD作成"
 cl_name = "UD仕様書"
 rv_name = "UD作成"
+review_sides = ["社内"]
 
 [[processes]]
 code = "070"
 folder = "070.UD消化"
 cl_name = "UD結果"
 rv_name = "UD消化"
+review_sides = ["社内"]
 
 [[processes]]
 code = "080"
 folder = "080.SD作成"
 cl_name = "SD仕様書"
 rv_name = "SD作成"
+review_sides = ["社内", "社外"]
 
 [[processes]]
 code = "090"
 folder = "090.SD消化"
 cl_name = "試験結果報告書"
 rv_name = "試験結果報告書"
+review_sides = ["社内", "社外"]
 
 # ---- ドキュメント（工程フォルダ直下） ----
 # self_stamp: 自社捺印が必要か / partner_stamp: 取引先捺印が必要か

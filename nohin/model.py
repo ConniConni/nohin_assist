@@ -27,6 +27,9 @@ STATUSES = (ST_TODO, ST_DONE, ST_NG, ST_NA)
 # 工程ステータス列（この順に進む）
 STATUS_KEYS = ("st_share", "st_self", "st_send", "st_partner", "st_copy")
 
+# まだファイルがない行（未着）の ID の頭。collect が作る行と、管理表に手で足した行（ID が空の行）に付ける
+PLANNED_PREFIX = "予定:"
+
 # レビュー記録表の状況（前半）
 RV_UNREAD = "読取不可"
 RV_NO_TABLE = "表なし"
@@ -85,6 +88,12 @@ class Record:
     rv_approval_basis: str = ""  # 承認印を検出したときの最新処置日（後半で使用）
     # --- 管理表には書かない作業用の値 ---
     extra: dict = field(default_factory=dict, compare=False, repr=False)
+    sheet_row: int | None = field(default=None, compare=False, repr=False)  # 読んだ管理表の行（ID を書き戻す先）
+
+    @property
+    def planned(self) -> bool:
+        """まだファイルがない行（未着）。ファイルが置かれると collect が結び付けて普通の行になる。"""
+        return self.id.startswith(PLANNED_PREFIX)
 
 
 # (属性名, 見出し, 列幅, 詳細列か)
