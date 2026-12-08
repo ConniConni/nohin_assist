@@ -31,12 +31,11 @@ from .deliver import MODES, run_deliver, run_restore
 from .exchange import PULL_MODES, SEND_MODES, run_pull, run_send
 from .fileops import STATS, reset_stats
 from .manifest import ManifestError, backup_manifest, ensure_not_open, read_manifest, save_manifest
-from .model import KIND_CL, KIND_DOC, KIND_OTHER, KIND_RV, LEVEL_INFO, Issue, Record
+from .model import KIND_DOC, LEVEL_INFO, Issue, Record, sort_key
 from .refresh import refresh as _refresh
 from .review_table import ROW_NO_FINDING_MARK, list_drawings, range_label, read_review_table
 from .scan import scan_project
 
-KIND_ORDER = {KIND_DOC: 0, KIND_RV: 1, KIND_CL: 2, KIND_OTHER: 3}
 MAX_PRINT = 30
 
 
@@ -44,13 +43,6 @@ def _load(args):
     dpath = Path(args.delivery).resolve()
     cfg = load_config(find_config(dpath, args.config))
     return cfg, load_delivery(dpath, cfg)
-
-
-def _sort_key(project_order: dict[str, int]):
-    def key(r: Record):
-        return (project_order.get(r.project, 99), r.process, KIND_ORDER.get(r.kind, 9),
-                r.side, r.round or 0, r.filename)
-    return key
 
 
 def _print_issues(issues: list[Issue]) -> None:
@@ -80,7 +72,7 @@ def cmd_collect(args) -> int:
         built = (build_record(proj.name, f.rel, str(f.path), cfg, now, *dirs) for f in files)
         scanned_records += [r for r in built if in_scope(r)]
     order = {p.name: i for i, p in enumerate(delivery.projects)}
-    scanned_records.sort(key=_sort_key(order))
+    scanned_records.sort(key=sort_key(order))
 
     if args.check_names:
         return _print_check_names(scanned_records, scan_issues, cfg, delivery)
@@ -110,10 +102,10 @@ def cmd_collect(args) -> int:
     records += new_planned
     if new_planned:
         print(f"まだファイルがない行（未着）を {len(new_planned)} 件足しました（ファイルが置かれたら collect で結び付けます）")
-    records.sort(key=_sort_key(order))  # 案件・工程ごとに並べ直す（追記した行・未着の行・手で足した行も所定の位置へ）
+    records.sort(key=sort_key(order))  # 案件・工程ごとに並べ直す（追記した行・未着の行・手で足した行も所定の位置へ）
 
     summary, issues = _refresh(records, cfg, delivery, scan_issues, confirmed, now)
-    save_manifest(path, records, issues, summary.rows, confirmed, reorder=True)
+    save_manifest(path, records, issues, summary.rows, confirmed, reorder=True, request=summary.request)
 
     print(f"管理表を保存しました（案件・工程ごとに並べ直しました）: {path}")
     print("\n".join(summary.lines))
@@ -152,7 +144,7 @@ def cmd_report(args) -> int:
     records, confirmed = read_manifest(path)
     now = datetime.now().strftime("%Y-%m-%d %H:%M")
     summary, issues = _refresh(records, cfg, delivery, [], confirmed, now)
-    save_manifest(path, records, issues, summary.rows, confirmed)
+    save_manifest(path, records, issues, summary.rows, confirmed, request=summary.request)
     print(f"管理表のサマリー・警告を更新しました: {path}")
     print("\n".join(summary.lines))
     _print_issues(issues)

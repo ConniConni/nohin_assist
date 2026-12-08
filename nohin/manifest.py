@@ -25,6 +25,7 @@ from .model import (ATTR_TO_HEADER, COLUMNS, HEADER_TO_ATTR, LEVEL_ERROR, LEVEL_
 SHEET_MAIN = "管理表"
 SHEET_SUMMARY = "サマリー"
 SHEET_ISSUES = "警告"
+SHEET_REQUEST = "捺印依頼"
 VALIDATION_ROWS = 5000
 # この列のどれかに書いてあれば、ID が空でも手で足した行として読む
 HAND_HEADERS = ("案件", "工程", "種別", "文書名", "社内外", "回数", "ファイル名")
@@ -195,7 +196,7 @@ def _new_workbook() -> Workbook:
 
 
 def save_manifest(path: Path, records: list[Record], issues: list[Issue], summary_rows: list[list],
-                  confirmed: dict[str, str] | None = None, *, reorder: bool = False) -> None:
+                  confirmed: dict[str, str] | None = None, *, reorder: bool = False, request=None) -> None:
     """管理表を保存する（なければ新規作成）。records の順に No を振り直す。
 
     reorder なら、管理表シートの行も records の順に並べ直す（collect）。行は丸ごと動かすので、人が足した列の値や
@@ -239,6 +240,8 @@ def save_manifest(path: Path, records: list[Record], issues: list[Issue], summar
 
     _write_issues(wb, records, issues, confirmed or {})
     _write_summary(wb, summary_rows)
+    if request is not None:
+        _write_request(wb, request)
     wb.active = wb.sheetnames.index(SHEET_MAIN)
     tmp = path.with_name(path.stem + ".tmp.xlsx")
     wb.save(tmp)
@@ -331,6 +334,37 @@ def _write_issues(wb, records: list[Record], issues: list[Issue], confirmed: dic
     dv = DataValidation(type="list", formula1='"確認済"', allow_blank=True)
     ws.add_data_validation(dv)
     dv.add(f"F2:F{max(2, len(issues) + 200)}")
+
+
+def _write_request(wb, request) -> None:
+    """捺印依頼シート: 取引先捺印が要るファイルの一覧（四半期のフォルダからのパス）と、貼り付け用の一覧。"""
+    ws = _replace_sheet(wb, SHEET_REQUEST, len(wb.sheetnames))
+    headers = [("案件", 14), ("工程", 6), ("種別", 16), ("パス（四半期から）", 100), ("捺印", 6)]
+    for i, (h, w) in enumerate(headers, start=1):
+        c = ws.cell(1, i, h)
+        c.fill, c.font = FILL_HEADER, FONT_BOLD
+        ws.column_dimensions[get_column_letter(i)].width = w
+    ws.freeze_panes = "A2"
+    r = 2
+    project = None
+    for row in request.rows:
+        if row.project != project:
+            ws.cell(r, 1, f"■ {row.project}").font = FONT_BOLD
+            project, r = row.project, r + 1
+        for c, v in enumerate((row.project, row.process, row.kind, row.path, row.mark), start=1):
+            ws.cell(r, c, v)
+        if row.mark == "済":
+            ws.cell(r, 5).fill = FILL_DONE
+        r += 1
+    if not request.rows:
+        ws.cell(r, 1, "取引先捺印が要るファイルはありません")
+        r += 1
+    r += 1
+    ws.cell(r, 1, "■ 貼り付け用（捺印が未のもの）").font = FONT_BOLD
+    r += 1
+    for line in request.text or ["捺印が未のファイルはありません"]:
+        ws.cell(r, 1, line)
+        r += 1
 
 
 def _write_summary(wb, rows: list[list]) -> None:

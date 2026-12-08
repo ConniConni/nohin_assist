@@ -16,6 +16,7 @@ class Summary:
     reasons: list[str] = field(default_factory=list)
     rows: list[list] = field(default_factory=list)   # サマリーシートに書く表
     lines: list[str] = field(default_factory=list)   # 画面に出す要約
+    request: object = None                           # 捺印依頼シートの中身（stamp_request.StampRequest）
 
 
 def apply_confirmations(issues: list[Issue], confirmed: dict[str, str]) -> None:

@@ -407,7 +407,7 @@ def run_stamp(cfg, delivery: Delivery, mode: str) -> int:
             left.append(f"{_no(rec)} {rec.filename}: 残り {len(p.waiting) + len(p.manual)} 欄")
 
     summary, issues = refresh(records, cfg, delivery, [], confirmed, now)
-    save_manifest(path, records, issues, summary.rows, confirmed)
+    save_manifest(path, records, issues, summary.rows, confirmed, request=summary.request)
 
     out(f"印影を貼った記録表: {stamped} 件（印影 {pictures} 個）。"
         f"自社捺印を済にした行: {done} 件")

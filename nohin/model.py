@@ -144,6 +144,17 @@ COLUMNS: list[tuple[str, str, int, bool]] = [
     ("rv_approval_basis", "承認印検出時の最新処置日", 14, True),
 ]
 
+KIND_ORDER = {KIND_DOC: 0, KIND_RV: 1, KIND_CL: 2, KIND_OTHER: 3}
+
+
+def sort_key(project_order: dict[str, int]):
+    """管理表の並び: 案件（delivery.toml の順）→ 工程 → 種別 → 社内外 → 回数 → ファイル名。"""
+    def key(r: Record):
+        return (project_order.get(r.project, 99), r.process, KIND_ORDER.get(r.kind, 9),
+                r.side, r.round or 0, r.filename)
+    return key
+
+
 HEADER_TO_ATTR = {h: a for a, h, _, _ in COLUMNS}
 ATTR_TO_HEADER = {a: h for a, h, _, _ in COLUMNS}
 STATUS_HEADERS = {k: ATTR_TO_HEADER[k] for k in STATUS_KEYS}

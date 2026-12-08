@@ -13,6 +13,7 @@ from .destination import check_destination
 from .model import Issue, Record
 from .planned import check_planned, complete
 from .progress import update_review_progress
+from .stamp_request import build as build_stamp_request
 from .report import Summary, apply_confirmations, apply_row_warnings, summarize
 
 
@@ -35,4 +36,6 @@ def refresh(records: list[Record], cfg, delivery, extra: list[Issue], confirmed:
     issues = sort_issues(issues)
     apply_confirmations(issues, confirmed)
     apply_row_warnings(records, issues)
-    return summarize(delivery.name, records, issues, backup_stats(delivery.work_dir)), issues
+    summary = summarize(delivery.name, records, issues, backup_stats(delivery.work_dir))
+    summary.request = build_stamp_request(records, cfg, delivery)
+    return summary, issues

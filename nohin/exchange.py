@@ -303,7 +303,7 @@ def run_send(cfg, delivery: Delivery, mode: str) -> int:
             failed.append(f"{_no(rec)} {_rel_of(it)}: {type(e).__name__}: {e}")
 
     summary, issues = refresh(records, cfg, delivery, [], confirmed, now)
-    save_manifest(path, records, issues, summary.rows, confirmed)
+    save_manifest(path, records, issues, summary.rows, confirmed, request=summary.request)
 
     out(f"送りました: {NEW} {done[NEW]} 件、上書き（退避してから）{done[DIFF]} 件。{SAME}で済にしたもの {done[SAME]} 件")
     if done[DIFF]:
@@ -496,7 +496,7 @@ def run_pull(cfg, delivery: Delivery, mode: str) -> int:
         pulled.append(it)
 
     summary, issues = refresh(records, cfg, delivery, [], confirmed, now)
-    save_manifest(path, records, issues, summary.rows, confirmed)
+    save_manifest(path, records, issues, summary.rows, confirmed, request=summary.request)
 
     out(f"取り込みました: {len(pulled)} 件（取引先捺印を済にしたもの {len(pulled) - len(unconfirmed)} 件）")
     if pulled:

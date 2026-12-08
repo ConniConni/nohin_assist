@@ -374,7 +374,7 @@ def run_deliver(cfg, delivery: Delivery, mode: str) -> int:
             failed.append(f"{_no(rec)} {rec.dest_rel}: {type(e).__name__}: {e}")
 
     summary, issues = refresh(records, cfg, delivery, [], confirmed, now)
-    save_manifest(path, records, issues, summary.rows, confirmed)
+    save_manifest(path, records, issues, summary.rows, confirmed, request=summary.request)
 
     out(f"コピーしました: {NEW} {done[NEW]} 件、上書き（退避してから）{done[DIFF]} 件。"
         f"{SAME}で済にしたもの {done[SAME]} 件")
@@ -473,7 +473,7 @@ def run_restore(cfg, delivery: Delivery, nos: list[int]) -> int:
         out(f"  失敗: {x}")
     if todo:
         summary, issues = refresh(records, cfg, delivery, [], confirmed, _now())
-        save_manifest(path, records, issues, summary.rows, confirmed)
+        save_manifest(path, records, issues, summary.rows, confirmed, request=summary.request)
         out(f"{restored} 件を戻し、納品コピーを「未」にしました。戻す前の納品先のファイル: {keep_root}")
         out(f"管理表を更新しました: {path}")
     else:
