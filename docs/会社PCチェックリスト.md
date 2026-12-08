@@ -1,6 +1,6 @@
-# 会社 PC 確認チェックリスト（v0.5.0）
+# 会社 PC 確認チェックリスト（v0.6.0）
 
-v0.5.0 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2・Step 2 の納品コピー・Step 3 の Teams 経由の受け渡し・Step 4 の印影の画像と、社内レビュー記録表への捺印）。
+v0.6.0 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2・Step 2 の納品コピー・Step 3 の Teams 経由の受け渡し・Step 4 の印影の画像と、社内レビュー記録表への捺印）。v0.5.0 からは、納品先・Teams のフォルダ指定と自社の Teams への配置、未着の行、管理表の並べ直し、捺印依頼シート、指摘なしの記録表の R責任者の日付、管理表の色の修正が加わった。
 この版を1つ取り出せば、全部の Step を上から順に確かめられる。
 
 **使い方**
@@ -17,14 +17,14 @@ v0.5.0 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
 
 ### 0-1. ツールを取り出す
 
-- [ ] `git clone --branch v0.5.0 https://github.com/ConniConni/nohin_assist.git C:\tools\nohin`
+- [ ] `git clone --branch v0.6.0 https://github.com/ConniConni/nohin_assist.git C:\tools\nohin`
       → `C:\tools\nohin\` ができる（「detached HEAD」の注意は問題ない）
-  - すでに取り出してある場合は `cd /d C:\tools\nohin` → `git fetch --tags` → `git checkout v0.5.0`
-- [ ] `cd /d C:\tools\nohin` → `py -m nohin --help` → `納品サポートツール v0.5.0` と出る
+  - すでに取り出してある場合は `cd /d C:\tools\nohin` → `git fetch --tags` → `git checkout v0.6.0`
+- [ ] `cd /d C:\tools\nohin` → `py -m nohin --help` → `納品サポートツール v0.6.0` と出る
 - [ ] `py --version` → `Python 3.11.x` 以上
 - [ ] `py -m pip install -r requirements.txt` → `Successfully installed …`（または `Requirement already satisfied`）。**Pillow** が入る
   - 【記録】 Pillow を入れられたか（社内の制限で入らなかった場合はその旨）: ______
-- [ ] `py -m unittest discover -s tests -t .` → `Ran 110 tests` と `OK`（2〜3分かかる）
+- [ ] `py -m unittest discover -s tests -t .` → `Ran 154 tests` と `OK`（2〜3分かかる）
   - 【記録】 かかった時間: ______
 
 ### 0-2. 前の版の設定を引き継ぐ場合（v0.1.x の `config.toml` がある場合だけ）
@@ -35,7 +35,7 @@ v0.5.0 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
 - [ ] `config.example.toml` から `[exchange]` と `[stamp_image]` の節をまるごと `config.toml` にコピーする
 - [ ] `config.toml` の `[stamp]` に `department = "<所属>"` を足し、`handler` に自分の名前を書く
 
-### 0-3. 納品先・Teams のフォルダ名が案件名と違う場合（v0.5.0 の次の版から）
+### 0-3. 納品先・Teams のフォルダ名が案件名と違う場合（v0.6.0 から）
 
 書き方は README の「納品先・Teams のフォルダの書き方（dest_dir・teams_dir）」。`config.toml` は変えなくてよい。
 
@@ -89,7 +89,7 @@ v0.5.0 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
 - [ ] ステータスや備考を手で直し、Excel を閉じて `bin\collect.bat` をもう一度 → `新規 0 件`、直した内容と「確認済」が残る
 - [ ] ステータスを「済」にして Excel を閉じ、`bin\report.bat` → サマリーの件数と判定が入力どおりに変わる
 
-未着の行（まだないファイルの行。v0.5.0 の次の版から）:
+未着の行（まだないファイルの行。v0.6.0 から）:
 
 - [ ] `config.toml` の `[[processes]]` に `review_sides`（レビューを行う社内外）を書く（`config.example.toml` の値: 調査・設計・SD作成・SD消化は社内・社外、CD・UD作成・UD消化は社内）
   - 【記録】 実際の工程ごとの社内外（例と違えば）: ______
