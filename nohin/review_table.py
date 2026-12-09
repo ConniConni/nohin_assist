@@ -7,7 +7,9 @@
 - 行ごとの捺印は2か所。変更承認は指摘日の日付、確認者は完了日の日付で押す。
   どちらも、その欄より左の列がすべて記入済み（「-」を含む）なら押せる。欄に「-」があればその印は不要。
 - 承認欄: 見出しより上で「R責任者」のラベルを探し、その直下のセルを承認印の枠とする。
-  押せるのは、すべての指摘に完了日が入ったとき。日付は最も遅い完了日。
+  押せるのは、すべての指摘が完了したとき。日付は最も遅い完了日（完了日がすべて「-」なら実施日）。
+- 完了日が「-」「ー」など（not_required_marks）の行（質問など、修正のない指摘）は、左の列がすべて記入済みなら
+  完了と数える。その行の確認者の印は不要。
   指摘がない記録表は、見出しより上の「実施日」などのラベル（review_date_labels）の右のセルの日付で押す。
 - 指摘事項の欄が「指摘事項なし」など（no_finding_marks）や「-」「ー」など（not_required_marks）の行は指摘として数えない。
 - 画像・図形: xlsx の描画 XML から一覧を取り出す（前半は inspect での表示のみ）。
@@ -71,6 +73,7 @@ class StampSlot:
     range: CellRange | None = None       # 押印セルの範囲（結合を考慮）
     required: bool = True
     missing: list[str] = field(default_factory=list)  # この欄より左で空の列（見出しの文字）
+    date_na: bool = False                # 日付の欄が「-」など（確認者なら、完了日のない完了）
     date_label: str = ""
     date_raw: str = ""
     date: date | None = None
@@ -107,8 +110,15 @@ class TableRow:
 
     @property
     def done(self) -> bool:
-        """完了日が日付として入っている（様式の「済」と同じ数え方）。"""
-        return self.confirm is not None and self.confirm.date is not None
+        """完了日が日付として入っている。または完了日が「-」などで、左の列がすべて記入済み（質問など）。"""
+        if self.confirm is None:
+            return False
+        return self.confirm.date is not None or self.closed_without_date
+
+    @property
+    def closed_without_date(self) -> bool:
+        """完了日が「-」などで、左の列がすべて記入済み（修正のない指摘。確認者の印は不要）。"""
+        return self.confirm is not None and self.confirm.date_na and not self.confirm.missing
 
 
 @dataclass
@@ -149,7 +159,7 @@ class ReviewTableResult:
 
     @property
     def action_done(self) -> bool:
-        """すべての指摘に完了日がある（様式の「未」が 0）。"""
+        """すべての指摘が完了した（完了日がある、または完了日が「-」などで左の列が埋まっている）。"""
         return all(r.done for r in self.findings)
 
     @property
@@ -173,16 +183,21 @@ class ReviewTableResult:
 
     @property
     def approval_date_source(self) -> str:
-        return "最も遅い完了日" if self.findings else "実施日"
+        if self.findings and not (self.action_done and self.latest_date is None):
+            return "最も遅い完了日"
+        return "実施日"  # 指摘なし、または指摘がすべて完了日「-」など
 
     @property
     def approval_date(self) -> date | None:
         """承認欄（R責任者）に押す日付。指摘があればすべて完了したときの最も遅い完了日、指摘がなければ実施日。
 
+        指摘がすべて完了日「-」など（質問だけの記録表）なら実施日。
         指摘がなくても、指摘事項が空の行に記入がある（指摘の書き漏れかもしれない）ときは決めない。
         """
         if self.findings:
-            return self.latest_date if self.action_done else None
+            if not self.action_done:
+                return None
+            return self.latest_date or self.review_date
         if self.strays:
             return None
         return self.review_date
@@ -323,20 +338,24 @@ def _read_rows(ws, merged: _Merged, start: int, hdr: _Header, cfg: ReviewTableCo
         else:
             kind = ROW_FINDING
 
-        def slot(stamp_col: int, mark: str, date_col: int) -> StampSlot:
+        def slot(stamp_col: int, mark: str, date_col: int, na_date_skips: bool) -> StampSlot:
             raw = at(date_col)
+            date_na = norm(raw) in na
             return StampSlot(
-                label=names[stamp_col], mark=mark, range=merged.of(r, stamp_col), required=mark not in na,
+                label=names[stamp_col], mark=mark, range=merged.of(r, stamp_col),
+                required=mark not in na and not (na_date_skips and date_na),
                 missing=[t for c, t in content if c < stamp_col and t not in optional and not text[c]],
-                date_label=names.get(date_col, ""), date_raw="" if raw is None else str(raw), date=parse_date(raw))
+                date_label=names.get(date_col, ""), date_raw="" if raw is None else str(raw), date=parse_date(raw),
+                date_na=date_na)
 
         no_val = at(cols["no"]) if "no" in cols else None
         out.append(TableRow(
             sheet=ws.title, row=r, kind=kind,
             no=norm(no_val) if no_val is not None else "",
             finding=finding,
-            change=slot(cols["change_stamp"], marks[0], cols["finding_date"]),
-            confirm=slot(cols["confirm_stamp"], marks[1], cols["done_date"]),
+            change=slot(cols["change_stamp"], marks[0], cols["finding_date"], na_date_skips=False),
+            # 完了日が「-」など（質問など、修正のない指摘）なら確認者の印は不要
+            confirm=slot(cols["confirm_stamp"], marks[1], cols["done_date"], na_date_skips=True),
         ))
     return out
 

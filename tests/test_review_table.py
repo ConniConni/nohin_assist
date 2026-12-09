@@ -135,6 +135,37 @@ class ReviewTableTest(unittest.TestCase):
         res = read_review_table(self.make([IN_ACTION]), CFG)
         self.assertEqual((res.approval_date, res.approval_date_source), (None, "最も遅い完了日"))
 
+    def test_question_row_without_done_date_is_done(self):
+        """完了日が「ー」の行（質問など）は、左の列が埋まっていれば完了。確認者の印は不要。"""
+        question = Finding("〇〇の扱いを教えてください", category="質問", handling="回答",
+                           change="ドキュメントの修正なし", target="ー", result="回答を確認", done="ー")
+        res = read_review_table(self.make([Finding("誤字", done=date(2026, 11, 18)), question]), CFG)
+        q = res.findings[1]
+        self.assertTrue(q.done and q.closed_without_date)
+        self.assertFalse(q.confirm.required)
+        self.assertTrue(q.change.ready)  # 変更承認は指摘日で押す
+        self.assertTrue(res.action_done)
+        self.assertEqual(res.approval_date, date(2026, 11, 18))  # 「ー」の行は日付の候補にしない
+        self.assertEqual(res.approval_date_source, "最も遅い完了日")
+        self.assertEqual(res.bad_dates(), [])
+
+    def test_only_questions_use_review_date(self):
+        question = Finding("質問", change="-", target="-", result="回答を確認", done="-")
+        res = read_review_table(self.make([question]), CFG)
+        self.assertTrue(res.action_done)
+        self.assertEqual(res.approval_date, date(2026, 11, 10))
+        self.assertEqual(res.approval_date_source, "実施日")
+        res = read_review_table(self.make([question], held=""), CFG)
+        self.assertIsNone(res.approval_date)
+        self.assertEqual(res.review_date_problem, "実施日が空")
+
+    def test_question_row_with_empty_columns_is_not_done(self):
+        res = read_review_table(self.make([Finding("質問", result="", person="", done="ー")]), CFG)
+        self.assertFalse(res.findings[0].done)
+        self.assertEqual(res.findings[0].confirm.missing, ["変更結果", "担当"])
+        self.assertFalse(res.action_done)
+        self.assertIsNone(res.approval_date)
+
     def test_fmt_sheet_is_not_read(self):
         # 「レビュー記録」に表がなければ、同じ見出しの FMT シートがあっても「表なし」
         self.assertFalse(read_review_table(self.make(with_table=False), CFG).has_table)

@@ -329,6 +329,30 @@ class StampDateTest(unittest.TestCase):
             self.assertIn("No.1 確認者（完了日が「11/20」を日付として読めない）", plan.waiting)
             self.assertEqual(plan.stamps[0].date, date(2026, 11, 10))
 
+    def test_question_row_skips_confirm_and_approves(self):
+        """完了日が「ー」の行は確認者を押さず、承認欄は完了日のある行の最も遅い日付で押す。"""
+        with tempfile.TemporaryDirectory() as d:
+            question = Finding("質問", change="ドキュメントの修正なし", target="ー", result="回答を確認", done="ー")
+            p = write_review_record(Path(d) / "rv.xlsx", [Finding("誤記", done=date(2026, 11, 18)), question])
+            from nohin.stamp import _slots
+            from nohin.model import Record
+            cfg = load_config(Path("config.example.toml"))
+            plan = _slots(Record(handler="佐藤", approver="山田"), read_review_table(p, cfg.review_table), [], cfg)
+            self.assertEqual(plan.waiting, [])
+            got = sorted((s.where, s.role, s.date) for s in plan.stamps)
+            self.assertEqual(got, sorted([("No.1", "変更承認", date(2026, 11, 10)), ("No.1", "確認者", date(2026, 11, 18)),
+                                          ("No.2", "変更承認", date(2026, 11, 10)),
+                                          ("承認欄", "R責任者", date(2026, 11, 18))]))
+
+    def test_only_questions_wait_for_review_date(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = write_review_record(Path(d) / "rv.xlsx", [Finding("質問", target="-", done="-")], held="")
+            from nohin.stamp import _slots
+            from nohin.model import Record
+            cfg = load_config(Path("config.example.toml"))
+            plan = _slots(Record(handler="佐藤", approver="山田"), read_review_table(p, cfg.review_table), [], cfg)
+            self.assertIn("承認欄 R責任者（実施日が空）", plan.waiting)
+
 
 if __name__ == "__main__":
     unittest.main()

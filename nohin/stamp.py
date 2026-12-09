@@ -196,6 +196,8 @@ def _slots(r: Record, res: ReviewTableResult, centers, cfg) -> Plan:
     p.approval_date = res.approval_date
     if res.findings:
         pending = "" if res.action_done else "完了日のない指摘がある"
+        if not pending and res.latest_date is None:  # 指摘がすべて完了日「-」など: 実施日で押す
+            pending = res.review_date_problem
     elif res.strays:
         pending = "指摘事項が空の行に記入がある"
     else:  # 指摘なし: レビューの実施日で押す

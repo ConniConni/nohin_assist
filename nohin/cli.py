@@ -219,7 +219,8 @@ def cmd_inspect(args) -> int:
         appr = res.approval_date.isoformat() if res.approval_date else "まだ押せない"
         print(f"承認欄の日付（{res.approval_date_source}）: {appr}")
         print(f"処置: {'完了' if res.action_done else '未完了'}"
-              f"（指摘 {len(res.findings)} 件、完了日あり {sum(1 for x in res.findings if x.done)} 件）")
+              f"（指摘 {len(res.findings)} 件、完了 {sum(1 for x in res.findings if x.done)} 件"
+              f"（うち完了日なしで完了 {sum(1 for x in res.findings if x.closed_without_date)} 件））")
     try:
         drawings = list_drawings(path)
     except Exception as e:  # 描画の解析に失敗しても、ほかの結果は表示する
@@ -233,7 +234,7 @@ def cmd_inspect(args) -> int:
 
 def _slot_text(s) -> str:
     if not s.required:
-        return f"不要（「{s.mark}」）"
+        return f"不要（「{s.mark}」）" if s.mark else f"不要（{s.date_label}が「{s.date_raw}」）"
     if s.missing:
         return "まだ押せない（空の列: " + "・".join(s.missing) + "）"
     if s.date is None:

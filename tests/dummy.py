@@ -205,7 +205,9 @@ def make_demo(out: Path) -> Path:
     write_review_record(rv("050", "社内", 1), [
         COMPLETE[0],
         Finding("質問", change="回答のみ", target="-", change_mark="－"),                    # 変更承認は不要（全角）
-        Finding("確認事項", change="-", target="-", change_mark="-", result="-", confirm_mark="-")])  # どちらも不要
+        Finding("確認事項", change="-", target="-", change_mark="-", result="-", confirm_mark="-"),  # どちらも不要
+        Finding("〇〇の扱いを教えてください", category="質問", handling="回答", change="ドキュメントの修正なし",
+                target="ー", result="回答を確認", done="ー")])                                # 完了日が「ー」（確認者は不要で完了）
     write_review_record(rv("070", "社内", 1), [Finding("指摘事項なし", finding_date="", item="", by="", category="",
                                                        handling="", due="", change="", target="", result="",
                                                        person="", done="")])                # 指摘事項なしの印

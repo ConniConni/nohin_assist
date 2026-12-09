@@ -87,6 +87,10 @@ def _apply(r: Record, res: ReviewTableResult, cfg: ReviewTableConfig, internal: 
                              f"（ラベル: {'・'.join(cfg.review_date_labels)}）: {r.filename}", ids))
     else:
         r.rv_state = RV_ACTION_DONE if res.action_done else RV_IN_PROGRESS
+        if internal and res.action_done and res.latest_date is None and res.review_date_problem:
+            out.append(Issue(LEVEL_WARN, r.project, "日付なし",
+                             f"指摘の完了日がすべて「-」などなので承認欄は実施日で押しますが、{res.review_date_problem}"
+                             f"（ラベル: {'・'.join(cfg.review_date_labels)}）: {r.filename}", ids))
 
     bad = res.bad_dates()
     if bad:
