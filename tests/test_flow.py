@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from openpyxl import load_workbook
+from openpyxl.formatting.formatting import ConditionalFormattingList
 from openpyxl.styles import PatternFill
 
 from nohin import progress
@@ -290,7 +291,28 @@ class FlowTest(unittest.TestCase):
         # Excel は条件付き書式の塗りを bgColor から読む。fgColor だけだと「条件はあるが色なし」になる
         self.collect()
         self.assertEqual(self.cf_fills(), [('"済"', "00C6EFCE", "00C6EFCE"), ('"NG"', "00FFC7CE", "00FFC7CE"),
-                                           ('"要確認"', "00FFEB9C", "00FFEB9C")])
+                                           ('"要確認"', "00FFEB9C", "00FFEB9C"), ('"手動"', "00BDD7EE", "00BDD7EE")])
+        self.collect()  # 保存し直しても条件は増えない
+        self.assertEqual(len(self.cf_fills()), 4)
+
+    def test_manual_fill_is_added_to_old_manifest(self):
+        # 前の版で作った管理表（「手動」の色の条件がない）にも、保存のときに足す。対象の列の場所に合わせる
+        self.collect()
+        wb = load_workbook(self.mpath)
+        ws = wb["管理表"]
+        old = [(cf.sqref, r) for cf in ws.conditional_formatting for r in cf.rules if r.formula != ['"手動"']]
+        ws.conditional_formatting = ConditionalFormattingList()
+        for sqref, r in old:
+            ws.conditional_formatting.add(str(sqref), r)
+        wb.save(self.mpath)
+        self.assertNotIn('"手動"', [f for f, _, _ in self.cf_fills()])
+        code, out = run("report", "-d", self.dfile)
+        self.assertEqual(code, 0, out)
+        ws = load_workbook(self.mpath)["管理表"]
+        col = next(c.column_letter for c in ws[1] if c.value == "対象")
+        hit = [str(cf.sqref) for cf in ws.conditional_formatting for r in cf.rules if r.formula == ['"手動"']]
+        self.assertEqual(len(hit), 1)
+        self.assertTrue(hit[0].startswith(f"{col}2:"))
 
     def test_old_conditional_fills_are_repaired(self):
         # 前の版で作った管理表（塗りが fgColor だけ）は、保存し直すと bgColor が補われる。条件は増えない
@@ -305,9 +327,9 @@ class FlowTest(unittest.TestCase):
         self.assertTrue(all(bg == "00000000" for _, _, bg in self.cf_fills()))
         self.collect()
         self.assertTrue(all(fg == bg for _, fg, bg in self.cf_fills()))
-        self.assertEqual(len(self.cf_fills()), 3)
+        self.assertEqual(len(self.cf_fills()), 4)
         ws = load_workbook(self.mpath)["管理表"]
-        self.assertEqual(sum(len(cf.rules) for cf in ws.conditional_formatting), 5)
+        self.assertEqual(sum(len(cf.rules) for cf in ws.conditional_formatting), 6)
 
     def test_locked_manifest(self):
         self.collect()

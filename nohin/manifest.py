@@ -40,6 +40,7 @@ FILL_CHECK = PatternFill("solid", fgColor="FFEB9C")
 CF_FILL_DONE = PatternFill("solid", fgColor="C6EFCE", bgColor="C6EFCE")
 CF_FILL_NG = PatternFill("solid", fgColor="FFC7CE", bgColor="FFC7CE")
 CF_FILL_CHECK = PatternFill("solid", fgColor="FFEB9C", bgColor="FFEB9C")
+CF_FILL_MANUAL = PatternFill("solid", fgColor="BDD7EE", bgColor="BDD7EE")  # 手動（人が納品先に置く）: 水色
 FONT_NA = Font(color="A6A6A6")
 FONT_BOLD = Font(bold=True)
 
@@ -223,6 +224,7 @@ def save_manifest(path: Path, records: list[Record], issues: list[Issue], summar
     ws = wb[SHEET_MAIN]
     _fix_cf_fills(ws)
     hm = _header_map(ws)
+    _ensure_manual_fill(ws, hm)
     for attr, header, *_ in COLUMNS:  # 人が消した列は末尾に足し直す
         if header not in hm:
             col = ws.max_column + 1
@@ -317,6 +319,18 @@ def _fix_cf_fills(ws) -> None:
                     and f.fgColor.type == "rgb" and f.fgColor.rgb != "00000000"
                     and (f.bgColor is None or (f.bgColor.type == "rgb" and f.bgColor.rgb == "00000000"))):
                 rule.dxf.fill = PatternFill("solid", fgColor=f.fgColor, bgColor=f.fgColor)
+
+
+def _ensure_manual_fill(ws, hm: dict[str, int]) -> None:
+    """「対象」が「手動」のセルを水色にする条件付き書式を足す（前の版で作った管理表にもない場合は足す）。"""
+    if "対象" not in hm:
+        return
+    formula = '"手動"'
+    if any(r.formula and r.formula[0] == formula for cf in ws.conditional_formatting for r in cf.rules):
+        return
+    col = get_column_letter(hm["対象"])
+    ws.conditional_formatting.add(f"{col}2:{col}{VALIDATION_ROWS}",
+                                  CellIsRule(operator="equal", formula=[formula], fill=CF_FILL_MANUAL))
 
 
 def _replace_sheet(wb, name: str, index: int):
