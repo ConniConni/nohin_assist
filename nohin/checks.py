@@ -66,6 +66,11 @@ def _check_each(records: list[Record], cfg: Config, check_files: bool) -> list[I
             if loc.kind == "review" and info.side and loc.side_dir and info.side != loc.side_dir:
                 out.append(Issue(LEVEL_ERROR, r.project, "社内外不一致",
                                  f"「{loc.side_dir}」のフォルダに「{info.side}」のファイルがあります: {r.rel}", ids))
+        if r.edited_filename is not None:
+            shown = f"「{r.edited_filename}」" if r.edited_filename else "空"
+            out.append(Issue(LEVEL_WARN, r.project, "ファイル名の手修正",
+                             f"管理表のファイル名が{shown}に直されていたので、元に戻しました。ファイル名は作業元のフォルダで直し、"
+                             f"直す前の名前の行は管理表から消してください: {r.filename}", ids))
         if r.extra.get("fullwidth"):
             out.append(Issue(LEVEL_INFO, r.project, "全角括弧", f"全角の括弧を含みます: {r.filename}", ids))
         if check_files and r.src:

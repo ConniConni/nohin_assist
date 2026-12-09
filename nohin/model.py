@@ -89,6 +89,8 @@ class Record:
     # --- 管理表には書かない作業用の値 ---
     extra: dict = field(default_factory=dict, compare=False, repr=False)
     sheet_row: int | None = field(default=None, compare=False, repr=False)  # 読んだ管理表の行（ID を書き戻す先）
+    # 管理表の「ファイル名」が手で直されていたときの、直されていた値（ファイル名は ID から戻す）
+    edited_filename: str | None = field(default=None, compare=False, repr=False)
 
     @property
     def planned(self) -> bool:

@@ -136,6 +136,7 @@ def read_manifest(path: Path) -> tuple[list[Record], dict[str, str]]:
             else:
                 setattr(rec, attr, v)
         rec.id, rec.sheet_row = rid, row
+        _restore_filename(rec)
         records.append(rec)
 
     confirmed = {}
@@ -149,6 +150,20 @@ def read_manifest(path: Path) -> tuple[list[Record], dict[str, str]]:
                 if k and c:
                     confirmed[k] = c
     return records, confirmed
+
+
+def _restore_filename(rec: Record) -> None:
+    """ファイルのある行の「ファイル名」は ID（案件/置き場所/ファイル名）の末尾から決まる。
+
+    管理表で手で直されていたら元に戻し、直されていた値を残す（checks が警告を出す）。
+    ファイル名を直すときは作業元のフォルダで直す（管理表を直しても、元のファイルとの結び付きは変わらない）。
+    """
+    if rec.planned or "/" not in rec.id:
+        return
+    real = rec.id.rsplit("/", 1)[1]
+    if rec.filename != real:
+        rec.edited_filename = rec.filename
+        rec.filename = real
 
 
 # ---------------------------------------------------------------- 書き込み

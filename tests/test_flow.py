@@ -221,6 +221,49 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(len(order), 1)
         self.assertIn("指摘展開", order[0][3])
 
+    def _misnamed(self):
+        d = self.demo / "src" / "案件A" / "060.UD作成" / "成果物" / "内部Rv"
+        bad, good = d / "レビュー記録表(社内)(1回目)_UD仕様書_xxx.xlsx", d / "レビュー記録表(社内)(1回目)_UD作成_xxx.xlsx"
+        write_review_record(bad)
+        self.collect()
+        return bad, good
+
+    def _edit_rows(self, filename, fn):
+        wb = load_workbook(self.mpath)
+        ws = wb["管理表"]
+        hm = {c.value: c.column for c in ws[1]}
+        row = next(r for r in range(2, ws.max_row + 1) if ws.cell(r, hm["ファイル名"]).value == filename)
+        fn(ws, hm, row)
+        wb.save(self.mpath)
+
+    def names(self):
+        ws = load_workbook(self.mpath)["管理表"]
+        hm = {c.value: c.column for c in ws[1]}
+        return [ws.cell(r, hm["ファイル名"]).value for r in range(2, ws.max_row + 1)]
+
+    def test_filename_edited_in_manifest_is_restored_with_warning(self):
+        # 管理表のファイル名を直しても元のファイルとの結び付きは変わらない。元に戻して警告し、名前の誤りは隠さない
+        bad, good = self._misnamed()
+        self._edit_rows(bad.name, lambda ws, hm, r: ws.cell(r, hm["ファイル名"], good.name))
+        self.collect()
+        self.assertIn(bad.name, self.names())
+        self.assertNotIn(good.name, self.names())
+        cats = [(i[2], i[3]) for i in self.issues() if bad.name in str(i[3])]
+        self.assertIn("ファイル名の手修正", [c for c, _ in cats])
+        self.assertIn("名前の不整合", [c for c, _ in cats])
+        self.collect()  # 戻したあとは警告が消える
+        self.assertNotIn("ファイル名の手修正", [i[2] for i in self.issues()])
+
+    def test_rename_in_folder_and_delete_old_row(self):
+        # 正しい直し方: 作業元のファイル名を直し、管理表の古い行を消して collect
+        bad, good = self._misnamed()
+        bad.rename(good)
+        self._edit_rows(bad.name, lambda ws, hm, r: ws.delete_rows(r))
+        self.collect()
+        self.assertIn(good.name, self.names())
+        self.assertNotIn(bad.name, self.names())
+        self.assertFalse([i for i in self.issues() if "xxx" in str(i[3])])
+
     def test_hand_added_row_is_not_overwritten(self):
         # ID のない行を手で足したあとに新しいファイルが見つかっても、その行を上書きせず下に追記する
         self.collect()
