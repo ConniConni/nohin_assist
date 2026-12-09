@@ -29,7 +29,7 @@ v0.6.0 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
 
 ### 0-2. 前の版の設定を引き継ぐ場合（v0.1.x の `config.toml` がある場合だけ）
 
-- [ ] `config.toml` の `[review_table]` から次の `[[processes]]` の前までを、`config.example.toml` の同じ部分で置き換える
+- [ ] `config.toml` の `[review_table]` の節（`[review_table]` の行から次の見出しの前まで）を、`config.example.toml` の同じ節で置き換える
       → 置き換える前は `[review_table] の書き方が変わりました` と出て止まる。置き換えると止まらない
 - [ ] `config.toml` の `[review_record]` の `self_stamp = true` の下に `self_stamp_sides = ["社内"]` を足す
 - [ ] `config.example.toml` から `[exchange]` と `[stamp_image]` の節をまるごと `config.toml` にコピーする
