@@ -126,7 +126,6 @@ class Config:
     checklist: ReviewRule
     handler: str = ""      # 行ごとの自社印（対応者）の既定値
     approver: str = ""     # 社内レビュー記録表の承認者の既定値
-    company_name: str = ""
     department: str = ""   # 印影の上の段（所属）
     stamp_slots: tuple[str, ...] = STAMP_SLOTS  # stamp で押す欄（社内レビュー記録表）
     stamp_image: StampImageConfig = field(default_factory=StampImageConfig)
@@ -348,7 +347,6 @@ def load_config(path: str | Path) -> Config:
                                "checklist", ("code", "pname", "side", "round")),
         handler=stamp.get("handler", stamp.get("default_stamper", "")),
         approver=stamp.get("approver", ""),
-        company_name=stamp.get("company_name", ""),
         department=stamp.get("department", ""),
         stamp_slots=tuple(x for x in STAMP_SLOTS if x in slots),
         stamp_image=stamp_image,

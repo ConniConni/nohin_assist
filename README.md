@@ -244,7 +244,6 @@ git checkout v0.4.3
 [stamp]
 handler = "<自分の名前>"           # 社内レビュー記録表の「確認者」に押す名前（印影の名前にも使う）
 approver = "<PJ責任者の名前>"       # 「変更承認」と承認欄「R責任者」に押す名前
-company_name = ""
 department = "<所属>"               # 印影の上の段
 slots = ["変更承認", "確認者", "R責任者"]   # stamp で押す欄。手で押す欄は外す
 
