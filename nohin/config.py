@@ -114,6 +114,8 @@ class StampImageConfig:
     gap: float = 0.8              # 日付の文字と区切り線の間
     margin: float = 0.6           # 文字と円の左右の間
     shrink_step: float = 0.25     # はみ出すときに文字を小さくする刻み
+    dept_offset: float = 0.9      # 所属を段の真ん中から区切り線側に寄せる幅
+    name_offset: float = 1.0      # 名前を段の真ん中から区切り線側に寄せる幅
 
 
 @dataclass(frozen=True)
@@ -365,6 +367,12 @@ def _stamp_image(d: dict) -> StampImageConfig:
             v = d[key]
             if isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0:
                 raise ConfigError(f"stamp_image.{key} は 0 より大きい数で書いてください")
+            kw[key] = float(v)
+    for key in ("dept_offset", "name_offset"):
+        if key in d:
+            v = d[key]
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
+                raise ConfigError(f"stamp_image.{key} は 0 以上の数で書いてください")
             kw[key] = float(v)
     for key in ("color", "date_format", "font_path"):
         if key in d:

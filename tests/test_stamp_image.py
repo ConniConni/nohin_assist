@@ -64,6 +64,16 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(lay.separators, (-3.8, 3.8))
         self.assertAlmostEqual(chord(lay.inner, 0), 39.5)
         self.assertEqual(chord(lay.inner, 30), 0.0)
+        # 所属・名前は段の真ん中（-11.9・11.9）から既定の寄せ幅だけ区切り線側
+        self.assertAlmostEqual(lay.lines[0].y, -11.0)
+        self.assertAlmostEqual(lay.lines[2].y, 10.9)
+
+    def test_offsets_move_dept_and_name_toward_separators(self):
+        cfg = StampImageConfig(dept_offset=2.0, name_offset=0.0)
+        dept, date_, name = layout("開発部", "26/11/30", "山", cfg, mono).lines
+        self.assertAlmostEqual(dept.y, -9.9)
+        self.assertAlmostEqual(date_.y, 0.0)
+        self.assertAlmostEqual(name.y, 11.9)
 
 
 @unittest.skipUnless(HAS_PIL, "Pillow がないため画像のテストを省略")
@@ -142,7 +152,8 @@ class StampImageConfigTest(unittest.TestCase):
     def test_bad_values(self):
         base = (ROOT / "config.example.toml").read_text(encoding="utf-8")
         for old, new in (('color = "#D42020"', 'color = "red"'), ("diameter = 40", "diameter = 0"),
-                         ("dpi = 1200", "dpi = 10")):
+                         ("dpi = 1200", "dpi = 10"), ("dept_offset = 0.9", "dept_offset = -1"),
+                         ("name_offset = 1.0", 'name_offset = "1"')):
             p = Path(self.tmp.name) / "config.toml"
             self.assertIn(old, base)
             p.write_text(base.replace(old, new), encoding="utf-8")

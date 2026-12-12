@@ -83,10 +83,10 @@ def layout(dept: str, date_text: str, name: str, cfg: StampImageConfig, measure)
     y1 = -cfg.date_size / 2 - cfg.gap
     y2 = cfg.date_size / 2 + cfg.gap
     out = Layout(radius=r, inner=inner, separators=(y1, y2))
-    # 段の中心: 所属・名前は段の真ん中より少し内側（円の幅が広い側）に寄せる
-    for role, text, base, y in (("所属", dept, cfg.dept_size, (y1 - r) / 2 + 0.9),
+    # 段の中心: 所属・名前は段の真ん中より dept_offset・name_offset だけ区切り線側（円の幅が広い側）に寄せる
+    for role, text, base, y in (("所属", dept, cfg.dept_size, (y1 - r) / 2 + cfg.dept_offset),
                                 ("日付", date_text, cfg.date_size, 0.0),
-                                ("名前", name, cfg.name_size, (y2 + r) / 2 - 1.0)):
+                                ("名前", name, cfg.name_size, (y2 + r) / 2 - cfg.name_offset)):
         size = base
         while size > cfg.shrink_step and not fits(measure(text, size), size, y, inner, cfg.margin):
             size = round(size - cfg.shrink_step, 6)
