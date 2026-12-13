@@ -24,7 +24,7 @@ v0.6.1 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
 - [ ] `py --version` → `Python 3.11.x` 以上
 - [ ] `py -m pip install -r requirements.txt` → `Successfully installed …`（または `Requirement already satisfied`）。**Pillow** が入る
   - 【記録】 Pillow を入れられたか（社内の制限で入らなかった場合はその旨）: ______
-- [ ] `py -m unittest discover -s tests -t .` → `Ran 164 tests` と `OK`（2〜3分かかる）
+- [ ] `py -m unittest discover -s tests -t .` → `Ran 166 tests` と `OK`（2〜3分かかる）
   - 【記録】 かかった時間: ______
 
 ### 0-2. 前の版の設定を引き継ぐ場合（v0.1.x の `config.toml` がある場合だけ）
@@ -151,6 +151,8 @@ v0.6.1 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
 - [ ] Teams 側のファイルを1つ変えて保存し、`bin\pull.bat` → 2分経つまでは `同期待ち`、経つと `取り込み対象`
   - 【記録】 `取り込み対象` に変わるまでの時間: ______
 - [ ] `bin\pull-overwrite.bat` → `y` → 原本が返ってきた内容になり、上書き前の原本が `_backup\<日時>_引き戻し\作業元\` にある。ドキュメントは「取引先捺印」が「済」
+- [ ] 取引先がクリップスタンプ（画像）で変更承認・確認者・R責任者をすべて押したレビュー記録表を取り込む → `印影のない枠`・`R責任者の枠に印影がない` が出ず、「取引先捺印」が「済」
+  - 【記録】 押してあるのに数えられた枠があれば、その枠と印影のずれ方: ______
 - [ ] `bin\deliver.bat` → 取り込んだ行が `コピー対象` に出る
 - [ ] 別の行を送ってから、Teams 側を変えて「取引先送付」を「未」に戻し、`bin\send-check.bat` → `1件も送らずに止めました`。`bin\send-overwrite.bat` → `y` で退避してから上書き
 - [ ] 別の行を送ってから、**原本**も Teams 側も変えて2分待ち、`bin\pull.bat` → `送付後に元ファイルが変わっている` で取り込まれない

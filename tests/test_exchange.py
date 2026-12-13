@@ -13,6 +13,8 @@ from openpyxl import load_workbook
 from nohin.cli import main
 from nohin.config import ConfigError, load_config, load_delivery
 from nohin.manifest import read_manifest
+from nohin.review_table import read_review_table
+from nohin.xlsx_pictures import Picture, add_pictures
 from tests.dummy import COMPLETE, rv_name, touch, write_review_record
 
 DOC = "結合試験仕様書_A.xlsx"
@@ -23,6 +25,7 @@ RV = rv_name("040", "社外", 1, "A")
 RV_SRC = f"src/案件A/040.設計/成果物/外部Rv/{RV}"
 RV_TEAMS = f"teams/案件A/040.設計/成果物/{RV}"
 OLD = 600  # 同期待ち（既定 2 分）を過ぎたとみなす秒数
+FAKE_PNG = b"\x89PNG\r\n\x1a\n"  # 判定は画像の位置だけを見るので、中身は PNG の頭だけでよい
 
 
 def run(*args) -> tuple[int, str]:
@@ -37,15 +40,32 @@ def age(path: Path, seconds: int = OLD) -> None:
     os.utime(path, (t, t))
 
 
-def stamp_partner(path: Path, mark: str = "印") -> None:
-    """レビュー記録表（FM 様式）の指摘の行すべての「変更承認」「確認者」に、取引先印の文字を入れる。"""
+def stamp_partner(path: Path, mark: str = "印", approval: bool = True) -> None:
+    """レビュー記録表（FM 様式）の指摘の行すべての「変更承認」「確認者」と、承認欄の R責任者（approval）に、取引先印の文字を入れる。"""
     wb = load_workbook(path)
     ws = wb["レビュー記録"]
     header = next(r for r in range(1, ws.max_row + 1) if ws[f"N{r}"].value == "指摘事項")
     for r in range(header + 2, ws.max_row + 1):
         if ws[f"N{r}"].value:
             ws[f"BB{r}"], ws[f"BY{r}"] = mark, mark
+    if approval:
+        ws["BY4"] = mark
     wb.save(path)
+
+
+def stamp_partner_pictures(path: Path, skip_approval: bool = False, off_frame: bool = False) -> None:
+    """取引先の印影を画像で貼る（クリップスタンプと同じく、セルの値は空のまま）。
+
+    off_frame: 1つ目の枠の印影だけ、枠の外（右に 10 列ずらした場所）に貼る。
+    """
+    res = read_review_table(path, load_config(Path(__file__).resolve().parent.parent / "config.example.toml").review_table)
+    ranges = [s.range for r in res.findings for s in (r.change, r.confirm) if s is not None and s.required]
+    if off_frame:
+        r1, c1, r2, c2 = ranges[0]
+        ranges[0] = (r1, c1 + 10, r2, c2 + 10)
+    if not skip_approval:
+        ranges.append(res.approvals[0][1])
+    add_pictures(path, res.sheet, [Picture(range=rng, png=FAKE_PNG, name=f"取引先印{i}") for i, rng in enumerate(ranges)])
 
 
 class ExchangeTest(unittest.TestCase):
@@ -264,21 +284,62 @@ class ExchangeTest(unittest.TestCase):
         age(teams)
         code, out = self.pull("overwrite")
         self.assertEqual(code, 0, out)
-        self.assertIn("印の欄に文字のない枠 4 件", out)
+        self.assertIn("変更承認・確認者で印影のない枠 4 件", out)
+        self.assertIn("R責任者の枠に印影がない", out)
         r = self.rec(RV)
         self.assertEqual((r.st_partner, bool(r.pull_at)), ("未", True))
         code, out = self.pull("list")
         self.assertIn("取り込み済み。取引先捺印を確かめて済にしてください", out)
 
-        # 取引先印が入ったものが返ってきた（原本は前回の取り込みで Teams と同じになっている）
+        # 行ごとの印だけ入って、R責任者が空のまま返ってきた → 未のまま
+        stamp_partner(teams, approval=False)
+        code, out = self.pull_again(teams)
+        self.assertNotIn("印影のない枠", out)
+        self.assertIn("R責任者の枠に印影がない", out)
+        self.assertEqual(self.rec(RV).st_partner, "未")
+
+        # R責任者も入ったものが返ってきた → 済
         stamp_partner(teams)
+        code, out = self.pull_again(teams)
+        self.assertEqual(self.rec(RV).st_partner, "済")
+
+    def pull_again(self, teams: Path):
+        """取り込み済みの行に、取引先がもう一度返してきたファイルを取り込む（原本は前回の取り込みで Teams と同じになっている）。"""
         age(teams)
         self.edit(RV, **{"送付時サイズ": str(self.p(RV_SRC).stat().st_size),
                          "送付時更新日時": time.strftime("%Y-%m-%d %H:%M:%S",
                                                        time.localtime(self.p(RV_SRC).stat().st_mtime))})
         code, out = self.pull("overwrite")
         self.assertEqual(code, 0, out)
+        return code, out
+
+    def send_rv(self) -> Path:
+        self.edit(RV, 指摘展開="済")  # 社外の記録表の自社捺印は「不要」（お客様がすべて押す）
+        self.p(RV_TEAMS).parent.mkdir(parents=True)
+        code, out = self.send("check")
+        self.assertEqual(code, 0, out)
+        teams = self.p(RV_TEAMS)
+        write_review_record(teams, COMPLETE)
+        return teams
+
+    def test_pull_counts_picture_stamps(self):
+        teams = self.send_rv()
+        stamp_partner_pictures(teams)  # セルの値は空のまま、すべての枠に画像の印影
+        age(teams)
+        code, out = self.pull("overwrite")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("印影のない枠", out)
         self.assertEqual(self.rec(RV).st_partner, "済")
+
+    def test_pull_picture_stamps_missing_approval_or_off_frame(self):
+        teams = self.send_rv()
+        stamp_partner_pictures(teams, skip_approval=True, off_frame=True)
+        age(teams)
+        code, out = self.pull("overwrite")
+        self.assertEqual(code, 0, out)
+        self.assertIn("変更承認・確認者で印影のない枠 1 件", out)
+        self.assertIn("R責任者の枠に印影がない", out)
+        self.assertEqual(self.rec(RV).st_partner, "未")
 
 
 class ExchangeConfigTest(unittest.TestCase):

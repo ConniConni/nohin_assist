@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from .config import RETURN_DIR, ConfigError, Delivery
+from .config import RETURN_DIR, SLOT_APPROVAL, ConfigError, Delivery
 from .deliver import MAX_LIST, Output, _no, _print_stats
 from .fileops import (CopyError, backup_file, copy_verified, is_editing, missing_folder_note, reset_stats, sha256_of,
                       teams_parts)
@@ -33,6 +33,7 @@ from .model import (KIND_RV, LEVEL_ERROR, STATUS_HEADERS, ST_DONE, ST_NA, ST_NG,
                     TARGET_EXCLUDE, TARGET_MANUAL, Issue, Record)
 from .refresh import refresh
 from .review_table import read_review_table
+from .xlsx_pictures import in_range, placed_pictures
 
 SEND_MODES = ("list", "check", "overwrite")
 PULL_MODES = ("list", "overwrite")
@@ -433,23 +434,35 @@ def print_pull_plan(items: list[Item], out: Output) -> None:
 def partner_stamp_state(rec: Record, cfg) -> tuple[str, str]:
     """取り込んだあとの取引先捺印のステータスと、その理由。
 
-    社外のレビュー記録表（FM 様式）は、取引先が行ごとの「変更承認」「確認者」を押す。
-    押す欄（「-」でない欄）すべてに文字が入っていれば済。印影は画像のことが多く文字として読めないので、
-    空の欄があれば未のまま人が確かめる（画像の印影の検出は Step 4 で行う）。
+    社外のレビュー記録表（FM 様式）は、取引先が行ごとの「変更承認」「確認者」と、承認欄の「R責任者」を押す。
+    押す欄（「-」でない欄）すべてと R責任者の枠に、文字か画像の印影（画像の中心が枠の中にあるもの）があれば済。
+    印影のない枠があれば未のまま人が確かめる（枠からずれて押した印影・図形やグループにした印は数えられない）。
     ドキュメント・チェックリストは、返ってきたことをもって済とする（仮）。
     """
     if rec.kind != KIND_RV:
         return ST_DONE, ""
     try:
         res = read_review_table(rec.src, cfg.review_table)
+        if not res.readable or not res.has_table:
+            return ST_TODO, "指摘の表が見つからない"
+        centers = [p.center for p in placed_pictures(rec.src, res.sheet)]
     except Exception as e:  # 読めなくても取り込み自体は済んでいる
         return ST_TODO, f"記録表を読めません（{type(e).__name__}）"
-    if not res.readable or not res.has_table:
-        return ST_TODO, "指摘の表が見つからない"
+
+    def pressed(text: str, rng) -> bool:
+        return bool(text) or any(in_range(c, rng) for c in centers)
+
+    problems = []
     slots = [s for r in res.findings for s in (r.change, r.confirm) if s is not None and s.required]
-    empty = [s for s in slots if not s.mark]
+    empty = [s for s in slots if not pressed(s.mark, s.range)]
     if empty:
-        return ST_TODO, f"印の欄に文字のない枠 {len(empty)} 件（印影が画像なら目で確かめて済にする）"
+        problems.append(f"変更承認・確認者で印影のない枠 {len(empty)} 件")
+    if len(res.approvals) != 1:
+        problems.append(f"{SLOT_APPROVAL}の承認欄が{'見つからない' if not res.approvals else '複数あり、どれか決められない'}")
+    elif not pressed(res.approval_texts[0] if res.approval_texts else "", res.approvals[0][1]):
+        problems.append(f"{SLOT_APPROVAL}の枠に印影がない")
+    if problems:
+        return ST_TODO, "・".join(problems) + "（枠からずれた印影は数えられないので、目で確かめて済にする）"
     return ST_DONE, ""
 
 
