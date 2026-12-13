@@ -70,8 +70,8 @@ class ExchangeTest(unittest.TestCase):
     def send(self, mode="list"):
         return run("send", "-d", self.dfile, "--mode", mode)
 
-    def pull(self, mode="list"):
-        return run("pull", "-d", self.dfile, "--mode", mode)
+    def pull(self, mode="list", *extra):
+        return run("pull", "-d", self.dfile, "--mode", mode, *extra)
 
     def rec(self, filename):
         return next(r for r in read_manifest(self.mpath)[0] if r.filename == filename)
@@ -219,6 +219,26 @@ class ExchangeTest(unittest.TestCase):
         self.assertIn("送付後に元ファイルが変わっている", out)
         self.assertEqual(self.p(DOC_SRC).read_bytes(), b"edited locally after sending")
         self.assertEqual(self.rec(DOC).st_partner, "未")
+
+    def test_pull_allow_changed_src_takes_in_and_keeps_backup(self):
+        self.send_doc()
+        touch(self.p(DOC_SRC), b"edited locally after sending")
+        touch(self.p(DOC_TEAMS), b"stamped by partner")
+        age(self.p(DOC_TEAMS))
+        before = self.snapshot()
+        code, out = self.pull("list", "--allow-changed-src")
+        self.assertEqual(code, 0, out)
+        self.assertIn("取り込み対象（取引先から返ってきたファイル）: 1 件", out)
+        self.assertIn("送付後に元ファイルが変わっている。原本で直した分は上書きされる", out)
+        self.assertEqual(self.snapshot(), before)
+
+        code, out = self.pull("overwrite", "--allow-changed-src")
+        self.assertEqual(code, 0, out)
+        self.assertIn("送付後に原本が変わっていたが取り込んだ行: 1 件", out)
+        self.assertEqual(self.p(DOC_SRC).read_bytes(), b"stamped by partner")
+        self.assertEqual(self.rec(DOC).st_partner, "済")
+        saved = list((self.work / "_backup").glob(f"*_引き戻し/作業元/案件A/080.SD作成/{DOC}"))
+        self.assertEqual([s.read_bytes() for s in saved], [b"edited locally after sending"])
 
     def test_pull_from_return_dir(self):
         self.write_config('return_mode = "return_dir"')

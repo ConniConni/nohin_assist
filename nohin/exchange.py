@@ -336,8 +336,12 @@ def _src_changed(rec: Record, src: Path) -> bool:
     return str(src.stat().st_size) != rec.send_size.strip() or _mtime_text(src) != rec.send_mtime.strip()
 
 
+SRC_CHANGED_NOTE = "送付後に元ファイルが変わっている"
+
+
 def classify_pull(records: list[Record], cfg, delivery: Delivery, issues: list[Issue],
-                  now_ts: float | None = None) -> list[Item]:
+                  now_ts: float | None = None, allow_changed_src: bool = False) -> list[Item]:
+    """allow_changed_src: 送付後に原本が変わった行も取り込み対象にする（原本で直した分は返却ファイルで上書きされる）。"""
     now_ts = time.time() if now_ts is None else now_ts
     settle = cfg.exchange.settle_minutes * 60
     blocked = _blocked_ids(issues)
@@ -383,8 +387,9 @@ def classify_pull(records: list[Record], cfg, delivery: Delivery, issues: list[I
                 items.append(Item(r, CAT_SYNCING, path=path, parts=parts, note=f"更新から {cfg.exchange.settle_minutes} 分経っていない"))
                 continue
             reasons = []
-            if _src_changed(r, src):
-                reasons.append("送付後に元ファイルが変わっている（手で確かめてください）")
+            src_changed = _src_changed(r, src)
+            if src_changed and not allow_changed_src:
+                reasons.append(f"{SRC_CHANGED_NOTE}（手で確かめてください）")
             if is_editing(src):
                 reasons.append("元ファイルが Excel で開かれている")
             if is_editing(path):
@@ -395,7 +400,8 @@ def classify_pull(records: list[Record], cfg, delivery: Delivery, issues: list[I
         if reasons:
             items.append(Item(r, CAT_BLOCKED, path=path, parts=parts, note="・".join(reasons)))
             continue
-        items.append(Item(r, CAT_PULL, path=path, parts=parts))
+        items.append(Item(r, CAT_PULL, path=path, parts=parts,
+                          note=f"{SRC_CHANGED_NOTE}。原本で直した分は上書きされる" if src_changed else ""))
     return items
 
 
@@ -406,7 +412,7 @@ def print_pull_plan(items: list[Item], out: Output) -> None:
     pull = by.get(CAT_PULL, [])
     out(f"取り込み対象（取引先から返ってきたファイル）: {len(pull)} 件")
     for it in pull[:MAX_LIST]:
-        out(f"  {_no(it.rec)}  {it.rec.filename}  ← {it.path}")
+        out(f"  {_no(it.rec)}  {it.rec.filename}  ← {it.path}" + (f"  （{it.note}）" if it.note else ""))
     if len(pull) > MAX_LIST:
         out(f"  …ほか {len(pull) - MAX_LIST} 件")
     _print_common(by, out, (CAT_SYNCING, CAT_MANUAL, CAT_BAD_PATH, CAT_BLOCKED))
@@ -447,7 +453,7 @@ def partner_stamp_state(rec: Record, cfg) -> tuple[str, str]:
     return ST_DONE, ""
 
 
-def run_pull(cfg, delivery: Delivery, mode: str) -> int:
+def run_pull(cfg, delivery: Delivery, mode: str, allow_changed_src: bool = False) -> int:
     started = time.monotonic()
     reset_stats()
     _require_teams(delivery)
@@ -456,9 +462,9 @@ def run_pull(cfg, delivery: Delivery, mode: str) -> int:
     records, confirmed = read_manifest(path)
     now = _now()
     _, issues = refresh(records, cfg, delivery, [], confirmed, now)
-    items = classify_pull(records, cfg, delivery, issues)
+    items = classify_pull(records, cfg, delivery, issues, allow_changed_src=allow_changed_src)
 
-    out(f"引き戻し（モード: {mode}）")
+    out(f"引き戻し（モード: {mode}）" + ("（送付後に原本が変わった行も取り込む）" if allow_changed_src else ""))
     out(f"管理表: {path}")
     out(f"Teams: {delivery.teams_root}（返し方: {cfg.exchange.return_mode}）")
     out()
@@ -501,6 +507,11 @@ def run_pull(cfg, delivery: Delivery, mode: str) -> int:
     out(f"取り込みました: {len(pulled)} 件（取引先捺印を済にしたもの {len(pulled) - len(unconfirmed)} 件）")
     if pulled:
         out(f"上書き前の原本の退避先: {backup_root / '作業元'}")
+    changed = [it for it in pulled if it.note]
+    if changed:
+        out(f"送付後に原本が変わっていたが取り込んだ行: {len(changed)} 件（原本で直した分は上の退避先に残っています）")
+        for it in changed:
+            out(f"  {_no(it.rec)} {it.rec.filename}")
     if unconfirmed:
         out(f"取り込んだが、取引先捺印を未のままにした行: {len(unconfirmed)} 件")
         for u in unconfirmed:

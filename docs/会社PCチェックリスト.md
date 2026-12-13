@@ -24,7 +24,7 @@ v0.6.1 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
 - [ ] `py --version` → `Python 3.11.x` 以上
 - [ ] `py -m pip install -r requirements.txt` → `Successfully installed …`（または `Requirement already satisfied`）。**Pillow** が入る
   - 【記録】 Pillow を入れられたか（社内の制限で入らなかった場合はその旨）: ______
-- [ ] `py -m unittest discover -s tests -t .` → `Ran 162 tests` と `OK`（2〜3分かかる）
+- [ ] `py -m unittest discover -s tests -t .` → `Ran 164 tests` と `OK`（2〜3分かかる）
   - 【記録】 かかった時間: ______
 
 ### 0-2. 前の版の設定を引き継ぐ場合（v0.1.x の `config.toml` がある場合だけ）
@@ -154,6 +154,7 @@ v0.6.1 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
 - [ ] `bin\deliver.bat` → 取り込んだ行が `コピー対象` に出る
 - [ ] 別の行を送ってから、Teams 側を変えて「取引先送付」を「未」に戻し、`bin\send-check.bat` → `1件も送らずに止めました`。`bin\send-overwrite.bat` → `y` で退避してから上書き
 - [ ] 別の行を送ってから、**原本**も Teams 側も変えて2分待ち、`bin\pull.bat` → `送付後に元ファイルが変わっている` で取り込まれない
+  - 続けて `bin\pull-overwrite-force.bat` → `y` → 原本が返ってきた内容になり、`送付後に原本が変わっていたが取り込んだ行: 1 件` と出る。変えた原本が `_backup\<日時>_引き戻し\作業元\` にある
 - [ ] Teams 側のファイルを Excel で開いたまま `bin\pull.bat` → `Teams のファイルが Excel で開かれている` で取り込まれない
 - [ ] 雲のマーク（オンラインのみ）のファイルがある状態で `bin\pull.bat` → エラーにならない
   - 【記録】 かかった時間: ______
