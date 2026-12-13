@@ -41,6 +41,9 @@ CF_FILL_DONE = PatternFill("solid", fgColor="C6EFCE", bgColor="C6EFCE")
 CF_FILL_NG = PatternFill("solid", fgColor="FFC7CE", bgColor="FFC7CE")
 CF_FILL_CHECK = PatternFill("solid", fgColor="FFEB9C", bgColor="FFEB9C")
 CF_FILL_MANUAL = PatternFill("solid", fgColor="BDD7EE", bgColor="BDD7EE")  # 手動（人が納品先に置く）: 水色
+# 捺印依頼シートの行の塗り: 指摘展開が済（A〜F）はピンク、取引先捺印が済（A〜G）はグレー
+FILL_SHARED = PatternFill("solid", fgColor="FCE4EC")
+FILL_STAMPED = PatternFill("solid", fgColor="D9D9D9")
 FONT_NA = Font(color="A6A6A6")
 FONT_BOLD = Font(bold=True)
 
@@ -368,10 +371,12 @@ def _write_issues(wb, records: list[Record], issues: list[Issue], confirmed: dic
 def _write_request(wb, request) -> None:
     """捺印依頼シート: 取引先捺印が要るファイルの一覧（四半期のフォルダからのパス）と、貼り付け用の一覧。"""
     ws = _replace_sheet(wb, SHEET_REQUEST, len(wb.sheetnames))
-    headers = [("案件", 14), ("工程", 6), ("種別", 16), ("パス（四半期から）", 100), ("捺印", 6)]
+    # E は空けておく（F 展開・G 捺印）
+    headers = [("案件", 14), ("工程", 14), ("種別", 16), ("パス（四半期から）", 100), ("", 3), ("展開", 6), ("捺印", 6)]
     for i, (h, w) in enumerate(headers, start=1):
-        c = ws.cell(1, i, h)
-        c.fill, c.font = FILL_HEADER, FONT_BOLD
+        if h:
+            c = ws.cell(1, i, h)
+            c.fill, c.font = FILL_HEADER, FONT_BOLD
         ws.column_dimensions[get_column_letter(i)].width = w
     ws.freeze_panes = "A2"
     r = 2
@@ -380,10 +385,13 @@ def _write_request(wb, request) -> None:
         if row.project != project:
             ws.cell(r, 1, f"■ {row.project}").font = FONT_BOLD
             project, r = row.project, r + 1
-        for c, v in enumerate((row.project, row.process, row.kind, row.path, row.mark), start=1):
+        for c, v in ((1, row.project), (2, row.process_label or row.process), (3, row.kind), (4, row.path),
+                     (6, row.share), (7, row.mark)):
             ws.cell(r, c, v)
-        if row.mark == "済":
-            ws.cell(r, 5).fill = FILL_DONE
+        # 捺印が済なら A〜G をグレー、そうでなく展開が済なら A〜F をピンク
+        fill, last = (FILL_STAMPED, 7) if row.mark == "済" else (FILL_SHARED, 6) if row.share == "済" else (None, 0)
+        for c in range(1, last + 1):
+            ws.cell(r, c).fill = fill
         r += 1
     if not request.rows:
         ws.cell(r, 1, "取引先捺印が要るファイルはありません")

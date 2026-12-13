@@ -71,6 +71,9 @@ class StampRequestSheetTest(unittest.TestCase):
         # 案件 → 工程の順
         keys = [(r[0], r[1]) for r in table]
         self.assertEqual(keys, sorted(keys))
+        # 工程は工程フォルダ名（番号＋.＋工程名）
+        self.assertTrue(all(r[1] and r[1][:3].isdigit() and r[1][3] == "." for r in table))
+        self.assertIn("040.設計", [r[1] for r in table])
         self.assertEqual(text[:3], ["【案件A】", "＜030.調査＞",
                                     "2026_4Q\\案件A\\030.調査\\成果物\\レビュー記録表(社外)(1回目)_調査_A.xlsx"])
 
@@ -80,10 +83,34 @@ class StampRequestSheetTest(unittest.TestCase):
         code, out = run("report", "-d", self.dfile)
         self.assertEqual(code, 0, out)
         table, text, _ = self.sheet()
-        mark = {r[3].rsplit("\\", 1)[1]: r[4] for r in table}
+        mark = {r[3].rsplit("\\", 1)[1]: r[6] for r in table}
         self.assertEqual((mark[FUNC_A], mark[RV_A]), ("済", "未"))  # NG も「未」
         self.assertFalse(any(FUNC_A in t for t in text))  # 貼り付け用には未だけ
         self.assertTrue(any(RV_A in t for t in text))
+
+    def test_header_and_share_column(self):
+        ws = load_workbook(self.mpath)["捺印依頼"]
+        self.assertEqual([c.value for c in ws[1]][:7], ["案件", "工程", "種別", "パス（四半期から）", None, "展開", "捺印"])
+        table, _, _ = self.sheet()
+        share = {r[3].rsplit("\\", 1)[1]: r[5] for r in table}
+        self.assertEqual(share[FUNC_A], "不要")  # ドキュメントは指摘展開が不要
+        self.assertEqual(share[RV_A], "未")
+        self.assertTrue(all(r[4] is None for r in table))  # E は空き
+
+    def test_row_fills(self):
+        self.set_status(RV_A, 指摘展開="済")
+        self.set_status(FUNC_A, 取引先捺印="済")
+        code, out = run("report", "-d", self.dfile)
+        self.assertEqual(code, 0, out)
+        ws = load_workbook(self.mpath)["捺印依頼"]
+
+        def fills(name):
+            row = next(r for r in range(2, ws.max_row + 1) if str(ws.cell(r, 4).value or "").endswith(name))
+            return [ws.cell(row, c).fill.fgColor.rgb[-6:] if ws.cell(row, c).fill.fill_type else None
+                    for c in range(1, 9)]
+
+        self.assertEqual(fills(RV_A), ["FCE4EC"] * 6 + [None, None])   # 展開が済: A〜F をピンク
+        self.assertEqual(fills(FUNC_A), ["D9D9D9"] * 7 + [None])       # 捺印が済: A〜G をグレー
 
     def test_excluded_rows_are_not_listed(self):
         self.set_status(FUNC_A, 対象="除外")
