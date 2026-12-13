@@ -1,6 +1,6 @@
-# 会社 PC 確認チェックリスト（v0.6.1）
+# 会社 PC 確認チェックリスト（v0.7.0）
 
-v0.6.1 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2・Step 2 の納品コピー・Step 3 の Teams 経由の受け渡し・Step 4 の印影の画像と、社内レビュー記録表への捺印）。v0.5.0 からは、納品先・Teams のフォルダ指定と自社の Teams への配置、未着の行、管理表の並べ直し、捺印依頼シート、指摘なしの記録表の R責任者の日付、管理表の色の修正が加わった。v0.6.1 では、完了日が「ー」の指摘（質問など）の判定の修正、管理表で直したファイル名の戻しと警告、「手動」のセルの色が加わった。
+v0.7.0 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2・Step 2 の納品コピー・Step 3 の Teams 経由の受け渡し・Step 4 の印影の画像と、社内レビュー記録表への捺印）。v0.5.0 からは、納品先・Teams のフォルダ指定と自社の Teams への配置、未着の行、管理表の並べ直し、捺印依頼シート、指摘なしの記録表の R責任者の日付、管理表の色の修正が加わった。v0.6.1 では、完了日が「ー」の指摘（質問など）の判定の修正、管理表で直したファイル名の戻しと警告、「手動」のセルの色が加わった。v0.7.0 では、取引先捺印の判定（画像の印影と R責任者）、原本が変わった行も取り込む pull、捺印依頼シートの工程名・展開の列・色、印影の所属・名前の寄せ幅の設定が加わった。
 この版を1つ取り出せば、全部の Step を上から順に確かめられる。
 
 **使い方**
@@ -17,10 +17,10 @@ v0.6.1 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
 
 ### 0-1. ツールを取り出す
 
-- [ ] `git clone --branch v0.6.1 https://github.com/ConniConni/nohin_assist.git C:\tools\nohin`
+- [ ] `git clone --branch v0.7.0 https://github.com/ConniConni/nohin_assist.git C:\tools\nohin`
       → `C:\tools\nohin\` ができる（「detached HEAD」の注意は問題ない）
-  - すでに取り出してある場合は `cd /d C:\tools\nohin` → `git fetch --tags` → `git checkout v0.6.1`
-- [ ] `cd /d C:\tools\nohin` → `py -m nohin --help` → `納品サポートツール v0.6.1` と出る
+  - すでに取り出してある場合は `cd /d C:\tools\nohin` → `git fetch --tags` → `git checkout v0.7.0`
+- [ ] `cd /d C:\tools\nohin` → `py -m nohin --help` → `納品サポートツール v0.7.0` と出る
 - [ ] `py --version` → `Python 3.11.x` 以上
 - [ ] `py -m pip install -r requirements.txt` → `Successfully installed …`（または `Requirement already satisfied`）。**Pillow** が入る
   - 【記録】 Pillow を入れられたか（社内の制限で入らなかった場合はその旨）: ______
