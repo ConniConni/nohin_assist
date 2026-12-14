@@ -24,7 +24,7 @@ v0.7.0 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
 - [ ] `py --version` → `Python 3.11.x` 以上
 - [ ] `py -m pip install -r requirements.txt` → `Successfully installed …`（または `Requirement already satisfied`）。**Pillow** が入る
   - 【記録】 Pillow を入れられたか（社内の制限で入らなかった場合はその旨）: ______
-- [ ] `py -m unittest discover -s tests -t .` → `Ran 168 tests` と `OK`（2〜3分かかる）
+- [ ] `py -m unittest discover -s tests -t .` → `Ran 169 tests` と `OK`（2〜3分かかる）
   - 【記録】 かかった時間: ______
 
 ### 0-2. 前の版の設定を引き継ぐ場合（v0.1.x の `config.toml` がある場合だけ）

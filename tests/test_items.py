@@ -114,6 +114,16 @@ class ItemFoldersTest(unittest.TestCase):
         run("report", "-d", self.dfile)
         self.assertIn("納品先衝突", [i[2] for i in self.issues()])
 
+    def test_names_differing_only_in_case_or_separator_collide(self):
+        # Windows では大文字・小文字だけの違いは同じファイルになる。区切りの \ と / の違いもそろえて比べる
+        other = f"{SIGN}\\040.設計\\機能設計書_a.XLSX"
+        self.edit("機能設計書_B.xlsx", **{"納品先(相対)": other})
+        run("report", "-d", self.dfile)
+        hits = [i for i in self.issues() if i[2] == "納品先衝突"]
+        self.assertEqual(len(hits), 1, self.issues())
+        self.assertIn(f"{SIGN}/040.設計/機能設計書_A.xlsx", hits[0][3])
+        self.assertIn(other, hits[0][3])
+
 
 class OwnTeamsTest(unittest.TestCase):
     """自社の Teams（own_teams_root）にも deliver で置く。顧客は {quarter}/案件名/アイテム、自社は 案件名/{quarter}/アイテム。"""

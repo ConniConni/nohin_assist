@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .classify import Location, NameInfo, expected_location, is_suspicious_other
 from .config import Config, Delivery
+from .fileops import norm_key
 from .model import (KIND_CL, KIND_DOC, KIND_OTHER, KIND_RV, LEVEL_ERROR, LEVEL_INFO, LEVEL_WARN,
                     STATUS_HEADERS, STATUS_KEYS, STATUSES, ST_DONE, ST_NA, ST_NG, TARGET_EXCLUDE, TARGETS,
                     Issue, Record)
@@ -92,16 +93,18 @@ def _check_duplicates(records: list[Record], allow_multiple: set[tuple[str, str]
         if r.kind == KIND_DOC and (r.project, r.doc_name) not in allow_multiple:
             docs[(r.project, r.process, r.doc_name)].append(r)
         if r.dest_rel:
-            dests[r.dest_rel].append(r)
+            # 納品先（Windows）では大文字・小文字だけが違う名前は同じファイルになる。区切り（\ と /）の違いもそろえて比べる
+            dests[norm_key(r.dest_rel)].append(r)
     for (proj, code, name), rs in docs.items():
         if len(rs) > 1:
             out.append(Issue(LEVEL_ERROR, proj, "ドキュメント重複",
                              f"工程 {code} に{name}が{len(rs)}件あります（古い版は back/ へ）: "
                              + ", ".join(r.filename for r in rs), tuple(r.id for r in rs)))
-    for dest, rs in dests.items():
+    for rs in dests.values():
         if len(rs) > 1:
+            names = list(dict.fromkeys(r.dest_rel for r in rs))
             out.append(Issue(LEVEL_ERROR, rs[0].project, "納品先衝突",
-                             f"納品先で同じ名前になります: {dest}", tuple(r.id for r in rs)))
+                             f"納品先で同じ名前になります: {', '.join(names)}", tuple(r.id for r in rs)))
     return out
 
 
