@@ -4,7 +4,7 @@
     python -m nohin report  [-d delivery.toml] [-c config.toml]
     python -m nohin deliver [-d delivery.toml] [-c config.toml] [--mode list|check|overwrite]
     python -m nohin send    [-d delivery.toml] [-c config.toml] [--mode list|check|overwrite]
-    python -m nohin pull    [-d delivery.toml] [-c config.toml] [--mode list|overwrite] [--allow-changed-src]
+    python -m nohin pull    [-d delivery.toml] [-c config.toml] [--mode list|overwrite] [--allow-changed-src] [--allow-unstamped]
     python -m nohin restore [-d delivery.toml] [-c config.toml] No [No ...]
     python -m nohin stamp   [-d delivery.toml] [-c config.toml] [--mode list|overwrite]
     python -m nohin inspect <レビュー記録表.xlsx>
@@ -164,7 +164,8 @@ def cmd_send(args) -> int:
 
 def cmd_pull(args) -> int:
     cfg, delivery = _load(args)
-    return run_pull(cfg, delivery, args.mode, allow_changed_src=args.allow_changed_src)
+    return run_pull(cfg, delivery, args.mode, allow_changed_src=args.allow_changed_src,
+                    allow_unstamped=args.allow_unstamped)
 
 
 def cmd_restore(args) -> int:
@@ -319,6 +320,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="list: 一覧のみ（既定）/ overwrite: 原本を退避してから、返ってきたファイルで上書き")
     p.add_argument("--allow-changed-src", action="store_true",
                    help="送付後に原本が変わった行も取り込む（原本で直した分は返却ファイルで上書きされる。退避先には残る）")
+    p.add_argument("--allow-unstamped", action="store_true",
+                   help="取引先の印影が足りないレビュー記録表も取り込む（枠からずれて押してあるのを目で確かめたとき。取引先捺印は未のまま）")
     p.set_defaults(func=cmd_pull)
 
     p = sub.add_parser("restore", help="納品コピーで上書きした納品先のファイルを、バックアップから戻す")

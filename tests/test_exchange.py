@@ -278,40 +278,38 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         teams = self.p(RV_TEAMS)
         self.assertTrue(teams.is_file())
+        sent = self.p(RV_SRC).read_bytes()
 
-        # 取引先印が空のまま返ってきた → 取り込むが、取引先捺印は未のまま
+        # 取引先印が空のまま返ってきた → 取り込まない（原本は送ったときのまま）
         write_review_record(teams, COMPLETE)
         age(teams)
         code, out = self.pull("overwrite")
         self.assertEqual(code, 0, out)
+        self.assertIn("印影が足りない（取り込まない）: 1 件", out)
         self.assertIn("変更承認・確認者で印影のない枠 4 件", out)
         self.assertIn("R責任者の枠に印影がない", out)
+        self.assertIn("取引先に押し直しを頼む", out)
+        self.assertEqual(self.p(RV_SRC).read_bytes(), sent)
         r = self.rec(RV)
-        self.assertEqual((r.st_partner, bool(r.pull_at)), ("未", True))
-        code, out = self.pull("list")
-        self.assertIn("取り込み済み。取引先捺印を確かめて済にしてください", out)
+        self.assertEqual((r.st_partner, r.pull_at), ("未", ""))
 
-        # 行ごとの印だけ入って、R責任者が空のまま返ってきた → 未のまま
+        # 行ごとの印だけ入って、R責任者が空のまま返ってきた → まだ取り込まない
         stamp_partner(teams, approval=False)
-        code, out = self.pull_again(teams)
+        age(teams)
+        code, out = self.pull("overwrite")
         self.assertNotIn("印影のない枠", out)
         self.assertIn("R責任者の枠に印影がない", out)
+        self.assertEqual(self.p(RV_SRC).read_bytes(), sent)
         self.assertEqual(self.rec(RV).st_partner, "未")
 
-        # R責任者も入ったものが返ってきた → 済
+        # R責任者も入ったものが返ってきた → 原本は送ったときのままなので、そのまま取り込める
         stamp_partner(teams)
-        code, out = self.pull_again(teams)
-        self.assertEqual(self.rec(RV).st_partner, "済")
-
-    def pull_again(self, teams: Path):
-        """取り込み済みの行に、取引先がもう一度返してきたファイルを取り込む（原本は前回の取り込みで Teams と同じになっている）。"""
         age(teams)
-        self.edit(RV, **{"送付時サイズ": str(self.p(RV_SRC).stat().st_size),
-                         "送付時更新日時": time.strftime("%Y-%m-%d %H:%M:%S",
-                                                       time.localtime(self.p(RV_SRC).stat().st_mtime))})
         code, out = self.pull("overwrite")
         self.assertEqual(code, 0, out)
-        return code, out
+        self.assertNotIn("送付後に元ファイルが変わっている", out)
+        self.assertEqual(self.p(RV_SRC).read_bytes(), teams.read_bytes())
+        self.assertEqual(self.rec(RV).st_partner, "済")
 
     def send_rv(self) -> Path:
         self.edit(RV, 指摘展開="済")  # 社外の記録表の自社捺印は「不要」（お客様がすべて押す）
@@ -335,11 +333,29 @@ class ExchangeTest(unittest.TestCase):
         teams = self.send_rv()
         stamp_partner_pictures(teams, skip_approval=True, off_frame=True)
         age(teams)
+        sent = self.p(RV_SRC).read_bytes()
         code, out = self.pull("overwrite")
         self.assertEqual(code, 0, out)
         self.assertIn("変更承認・確認者で印影のない枠 1 件", out)
         self.assertIn("R責任者の枠に印影がない", out)
+        self.assertEqual(self.p(RV_SRC).read_bytes(), sent)          # 取り込まない
         self.assertEqual(self.rec(RV).st_partner, "未")
+
+    def test_pull_allow_unstamped_takes_in_but_stays_pending(self):
+        """枠からずれて押してあるのを人が確かめた → 印影が足りなくても取り込む（取引先捺印は未のまま、人が済にする）。"""
+        teams = self.send_rv()
+        stamp_partner_pictures(teams, off_frame=True)
+        age(teams)
+        code, out = self.pull("list", "--allow-unstamped")
+        self.assertIn("取り込み対象（取引先から返ってきたファイル）: 1 件", out)
+        self.assertIn("変更承認・確認者で印影のない枠 1 件。取り込むが取引先捺印は未のまま", out)
+        code, out = self.pull("overwrite", "--allow-unstamped")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.p(RV_SRC).read_bytes(), teams.read_bytes())
+        r = self.rec(RV)
+        self.assertEqual((r.st_partner, bool(r.pull_at)), ("未", True))
+        self.assertIn("取り込んだが、取引先捺印を未のままにした行: 1 件", out)
+        self.assertNotIn("送付後に原本が変わっていたが取り込んだ行", out)
 
 
 class ExchangeConfigTest(unittest.TestCase):

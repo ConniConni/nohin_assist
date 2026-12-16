@@ -14,6 +14,9 @@ pull（Teams → 作業元）
 - list: 一覧を出すだけ。
 - overwrite: 返ってきたファイルで作業元の原本を上書きする。上書き前の原本は _backup に退避する。
 送付後に原本が変わっている行・Excel で開かれている行は取り込まない。
+レビュー記録表は、返ってきたファイルに取引先の印影がそろっていなければ取り込まない（原本は送ったときのまま残り、
+取引先が押し直して返せば、そのまま取り込める）。
+人が確かめて取り込むと決めた行は、allow_changed_src・allow_unstamped で取り込める。
 """
 
 from __future__ import annotations
@@ -59,6 +62,8 @@ CAT_NOT_SENT = "未送付"
 CAT_DONE = "取引先捺印が済"
 CAT_WAITING = "未返却"
 CAT_SYNCING = "同期待ち"
+CAT_UNSTAMPED = "印影が足りない（取り込まない）"
+UNSTAMPED_HINT = "取引先に押し直しを頼む。枠からずれて押してあるだけなら、目で確かめて pull-overwrite-force で取り込む"
 
 # Teams 側の状態（send）
 NEW, SAME, DIFF = "新規", "同じ内容", "内容が違う"
@@ -341,8 +346,11 @@ SRC_CHANGED_NOTE = "送付後に元ファイルが変わっている"
 
 
 def classify_pull(records: list[Record], cfg, delivery: Delivery, issues: list[Issue],
-                  now_ts: float | None = None, allow_changed_src: bool = False) -> list[Item]:
-    """allow_changed_src: 送付後に原本が変わった行も取り込み対象にする（原本で直した分は返却ファイルで上書きされる）。"""
+                  now_ts: float | None = None, allow_changed_src: bool = False,
+                  allow_unstamped: bool = False) -> list[Item]:
+    """allow_changed_src: 送付後に原本が変わった行も取り込み対象にする（原本で直した分は返却ファイルで上書きされる）。
+    allow_unstamped: 取引先の印影が足りないレビュー記録表も取り込み対象にする（取引先捺印は未のまま）。
+    """
     now_ts = time.time() if now_ts is None else now_ts
     settle = cfg.exchange.settle_minutes * 60
     blocked = _blocked_ids(issues)
@@ -401,8 +409,16 @@ def classify_pull(records: list[Record], cfg, delivery: Delivery, issues: list[I
         if reasons:
             items.append(Item(r, CAT_BLOCKED, path=path, parts=parts, note="・".join(reasons)))
             continue
-        items.append(Item(r, CAT_PULL, path=path, parts=parts,
-                          note=f"{SRC_CHANGED_NOTE}。原本で直した分は上書きされる" if src_changed else ""))
+        notes = [f"{SRC_CHANGED_NOTE}。原本で直した分は上書きされる"] if src_changed else []
+        if r.kind == KIND_RV:
+            problems = partner_stamp_problems(path, cfg)
+            if problems and not allow_unstamped:
+                items.append(Item(r, CAT_UNSTAMPED, path=path, parts=parts,
+                                  note="・".join(problems) + f"（{UNSTAMPED_HINT}）"))
+                continue
+            if problems:
+                notes.append("・".join(problems) + "。取り込むが取引先捺印は未のまま")
+        items.append(Item(r, CAT_PULL, path=path, parts=parts, note="。".join(notes)))
     return items
 
 
@@ -416,7 +432,7 @@ def print_pull_plan(items: list[Item], out: Output) -> None:
         out(f"  {_no(it.rec)}  {it.rec.filename}  ← {it.path}" + (f"  （{it.note}）" if it.note else ""))
     if len(pull) > MAX_LIST:
         out(f"  …ほか {len(pull) - MAX_LIST} 件")
-    _print_common(by, out, (CAT_SYNCING, CAT_MANUAL, CAT_BAD_PATH, CAT_BLOCKED))
+    _print_common(by, out, (CAT_UNSTAMPED, CAT_SYNCING, CAT_MANUAL, CAT_BAD_PATH, CAT_BLOCKED))
     waiting = by.get(CAT_WAITING, [])
     if waiting:
         out()
@@ -431,23 +447,20 @@ def print_pull_plan(items: list[Item], out: Output) -> None:
         _print_count(by, out, cat)
 
 
-def partner_stamp_state(rec: Record, cfg) -> tuple[str, str]:
-    """取り込んだあとの取引先捺印のステータスと、その理由。
+def partner_stamp_problems(path: Path | str, cfg) -> list[str]:
+    """社外のレビュー記録表（FM 様式）で、取引先の印影が足りない枠（空なら、そろっている）。
 
-    社外のレビュー記録表（FM 様式）は、取引先が行ごとの「変更承認」「確認者」と、承認欄の「R責任者」を押す。
-    押す欄（「-」でない欄）すべてと R責任者の枠に、文字か画像の印影（画像の中心が枠の中にあるもの）があれば済。
-    印影のない枠があれば未のまま人が確かめる（枠からずれて押した印影・図形やグループにした印は数えられない）。
-    ドキュメント・チェックリストは、返ってきたことをもって済とする（仮）。
+    取引先は行ごとの「変更承認」「確認者」と、承認欄の「R責任者」を押す。
+    押す欄（「-」でない欄）すべてと R責任者の枠に、文字か画像の印影（画像の中心が枠の中にあるもの）があればそろっている。
+    枠からずれて押した印影・図形やグループにした印は数えられない。
     """
-    if rec.kind != KIND_RV:
-        return ST_DONE, ""
     try:
-        res = read_review_table(rec.src, cfg.review_table)
+        res = read_review_table(path, cfg.review_table)
         if not res.readable or not res.has_table:
-            return ST_TODO, "指摘の表が見つからない"
-        centers = [p.center for p in placed_pictures(rec.src, res.sheet)]
-    except Exception as e:  # 読めなくても取り込み自体は済んでいる
-        return ST_TODO, f"記録表を読めません（{type(e).__name__}）"
+            return ["指摘の表が見つからない"]
+        centers = [p.center for p in placed_pictures(path, res.sheet)]
+    except Exception as e:  # 読めないときは、そろっているとはみなさない
+        return [f"記録表を読めません（{type(e).__name__}）"]
 
     def pressed(text: str, rng) -> bool:
         return bool(text) or any(in_range(c, rng) for c in centers)
@@ -461,12 +474,26 @@ def partner_stamp_state(rec: Record, cfg) -> tuple[str, str]:
         problems.append(f"{SLOT_APPROVAL}の承認欄が{'見つからない' if not res.approvals else '複数あり、どれか決められない'}")
     elif not pressed(res.approval_texts[0] if res.approval_texts else "", res.approvals[0][1]):
         problems.append(f"{SLOT_APPROVAL}の枠に印影がない")
+    return problems
+
+
+def partner_stamp_state(rec: Record, cfg) -> tuple[str, str]:
+    """取り込んだあとの取引先捺印のステータスと、その理由。
+
+    レビュー記録表は、取引先の印影がそろっていれば済、足りなければ未のまま人が確かめる
+    （ふだんは印影がそろったものだけを取り込むので、未になるのは pull-overwrite-force で取り込んだときだけ）。
+    ドキュメント・チェックリストは、返ってきたことをもって済とする（仮）。
+    """
+    if rec.kind != KIND_RV:
+        return ST_DONE, ""
+    problems = partner_stamp_problems(rec.src, cfg)
     if problems:
         return ST_TODO, "・".join(problems) + "（枠からずれた印影は数えられないので、目で確かめて済にする）"
     return ST_DONE, ""
 
 
-def run_pull(cfg, delivery: Delivery, mode: str, allow_changed_src: bool = False) -> int:
+def run_pull(cfg, delivery: Delivery, mode: str, allow_changed_src: bool = False,
+             allow_unstamped: bool = False) -> int:
     started = time.monotonic()
     reset_stats()
     _require_teams(delivery)
@@ -475,9 +502,11 @@ def run_pull(cfg, delivery: Delivery, mode: str, allow_changed_src: bool = False
     records, confirmed = read_manifest(path)
     now = _now()
     _, issues = refresh(records, cfg, delivery, [], confirmed, now)
-    items = classify_pull(records, cfg, delivery, issues, allow_changed_src=allow_changed_src)
+    items = classify_pull(records, cfg, delivery, issues, allow_changed_src=allow_changed_src,
+                          allow_unstamped=allow_unstamped)
 
-    out(f"引き戻し（モード: {mode}）" + ("（送付後に原本が変わった行も取り込む）" if allow_changed_src else ""))
+    also = [x for x, on in (("送付後に原本が変わった行", allow_changed_src), ("印影が足りない記録表", allow_unstamped)) if on]
+    out(f"引き戻し（モード: {mode}）" + (f"（{'・'.join(also)}も取り込む）" if also else ""))
     out(f"管理表: {path}")
     out(f"Teams: {delivery.teams_root}（返し方: {cfg.exchange.return_mode}）")
     out()
@@ -520,7 +549,7 @@ def run_pull(cfg, delivery: Delivery, mode: str, allow_changed_src: bool = False
     out(f"取り込みました: {len(pulled)} 件（取引先捺印を済にしたもの {len(pulled) - len(unconfirmed)} 件）")
     if pulled:
         out(f"上書き前の原本の退避先: {backup_root / '作業元'}")
-    changed = [it for it in pulled if it.note]
+    changed = [it for it in pulled if SRC_CHANGED_NOTE in it.note]
     if changed:
         out(f"送付後に原本が変わっていたが取り込んだ行: {len(changed)} 件（原本で直した分は上の退避先に残っています）")
         for it in changed:
