@@ -32,11 +32,13 @@ def check_destination(records: list[Record], cfg: Config, delivery: Delivery) ->
     root = delivery.dest_root
     if root is None:
         return []
-    if not root.is_dir():
-        return [Issue(LEVEL_INFO, WHOLE, "納品先のフォルダなし",
-                      f"納品先のフォルダがまだありません（deliver の check・overwrite で作られます）: {root}")]
-    verify = cfg.verify_hash_on_report
     issues: list[Issue] = []
+    if not root.is_dir():
+        # まだ納品していなければ情報だけ。ただし納品コピーが済の行（dest_root を直した・フォルダを消したなど）と、
+        # 納品先(相対)が不正な行は、下の行ごとの点検で警告する
+        issues.append(Issue(LEVEL_INFO, WHOLE, "納品先のフォルダなし",
+                            f"納品先のフォルダがまだありません（deliver の check・overwrite で作られます）: {root}"))
+    verify = cfg.verify_hash_on_report
     known: set[str] = set()
     for r in records:
         if r.target == TARGET_EXCLUDE or r.planned:
