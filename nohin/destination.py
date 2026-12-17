@@ -13,6 +13,7 @@ from .config import Config, Delivery
 from .fileops import TMP_SUFFIX, dest_parts, dest_path, norm_key, sha256_of
 from .model import (LEVEL_INFO, LEVEL_WARN, ST_DONE, TARGET_AUTO, TARGET_CHECK, TARGET_EXCLUDE, TARGET_MANUAL,
                     Issue, Record)
+from .redo import restamp_hint, stamp_redo_choice
 
 WHOLE = "全体"
 
@@ -76,9 +77,10 @@ def _check_row(r: Record, delivery: Delivery, verify: bool) -> list[Issue]:
                     out.append(Issue(LEVEL_WARN, r.project, "納品先の内容違い",
                                      f"納品先のファイルが、納品コピーしたときと違います: {r.dest_rel}", ids))
                 elif src_ok and sha256_of(src) != r.copy_hash:
+                    how = (f"（{restamp_hint(r)}）" if stamp_redo_choice(r)
+                           else "（overwrite で置き直してください）")
                     out.append(Issue(LEVEL_WARN, r.project, "納品後に原本が更新",
-                                     f"納品コピーのあとに原本が変わっています（overwrite で置き直してください）: {r.filename}",
-                                     ids))
+                                     f"納品コピーのあとに原本が変わっています{how}: {r.filename}", ids))
             elif src_ok and not _same(src, dest, False):
                 out.append(Issue(LEVEL_WARN, r.project, "納品先の内容違い",
                                  f"納品先と原本のサイズが違います（ハッシュの照合は設定で止めています）: {r.dest_rel}", ids))

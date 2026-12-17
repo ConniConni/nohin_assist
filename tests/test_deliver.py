@@ -235,6 +235,60 @@ class DeliverTest(unittest.TestCase):
         run("report", "-d", self.dfile)
         self.assertIn("納品後に原本が更新", self.cats())
 
+    def _deliver_design_doc(self):
+        """取引先捺印が要るドキュメント（機能設計書）を、捺印を済ませて納品コピーまで済ませる。"""
+        doc = "機能設計書_A_画面2.xlsx"   # 機能設計書_A.xlsx は demo で Excel で開かれている
+        self.edit(doc, 自社捺印="済", 取引先送付="済", 取引先捺印="済")
+        (self.dest / CL_DIFF).unlink()
+        code, out = self.deliver("check")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.rec(filename=doc).st_copy, "済")
+        return doc
+
+    def test_stamped_row_changed_after_delivery_is_not_recopied(self):
+        doc = self._deliver_design_doc()
+        r = self.rec(filename=doc)
+        Path(r.src).write_bytes(b"fixed after delivery")
+        run("report", "-d", self.dfile)
+        warn = [i[3] for i in self.issues() if i[2] == "納品後に原本が更新"]
+        self.assertEqual(len(warn), 1, warn)
+        self.assertIn("「送付から」を選ぶ", warn[0])
+        code, out = self.deliver("list")
+        self.assertIn("納品後に原本が変わった", out)
+        # overwrite でも置き直さない（捺印をやり直していない版を納品しない）
+        before = (self.dest / r.dest_rel).read_bytes()
+        code, out = self.deliver("overwrite")
+        self.assertEqual((self.dest / r.dest_rel).read_bytes(), before)
+        # 「やり直し」で送付から戻すと、送付・取引先捺印を待つ
+        self.edit(doc, やり直し="送付から")
+        code, out = self.deliver("list")
+        self.assertIn("やり直し: 1 行", out)
+        self.assertNotIn("納品後に原本が変わった", out)
+        r = self.rec(filename=doc)
+        self.assertEqual((r.st_send, r.st_partner, r.st_copy), ("済", "済", "済"))   # list なので書かない
+
+    def test_stamped_row_recopied_after_choosing_copy_only(self):
+        doc = self._deliver_design_doc()
+        r = self.rec(filename=doc)
+        Path(r.src).write_bytes(b"typo fixed")
+        self.edit(doc, やり直し="納品コピーから")
+        code, out = self.deliver("overwrite")
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.dest / r.dest_rel).read_bytes(), b"typo fixed")
+        self.assertEqual(self.rec(filename=doc).st_copy, "済")
+
+    def test_unstamped_row_changed_after_delivery_is_recopied(self):
+        (self.dest / CL_DIFF).unlink()
+        self.deliver("check")
+        src = Path(self.rec(CL_NEW).src)
+        src.write_bytes(b"checklist fixed")
+        run("report", "-d", self.dfile)
+        warn = [i[3] for i in self.issues() if i[2] == "納品後に原本が更新"]
+        self.assertIn("overwrite で置き直して", warn[0])
+        code, out = self.deliver("overwrite")
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.dest / CL_NEW).read_bytes(), b"checklist fixed")
+
     def test_destination_changed_and_hash_setting(self):
         (self.dest / CL_DIFF).unlink()
         self.deliver("check")

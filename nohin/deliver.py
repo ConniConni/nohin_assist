@@ -25,7 +25,7 @@ from .config import ConfigError, Delivery
 from .fileops import (STATS, CopyError, backup_file, copy_verified, dest_parts, dest_path, is_editing,
                       missing_folder_note, norm_key, own_teams_parts, reset_stats, sha256_of, suggest_dest_rel)
 from .manifest import ensure_not_open, read_manifest, save_manifest
-from .redo import apply_redo
+from .redo import apply_redo, restamp_hint, stamp_redo_choice
 from .model import (LEVEL_ERROR, STATUS_HEADERS, STATUS_KEYS, ST_DONE, ST_NA, ST_NG, ST_TODO, TARGET_AUTO,
                     TARGET_CHECK, TARGET_EXCLUDE, TARGET_MANUAL, Issue, Record)
 from .refresh import refresh
@@ -115,6 +115,20 @@ def _dest_state(src: Path, dest: Path) -> tuple[str, str]:
     return (SAME if h == sha256_of(src) else DIFF), h
 
 
+def _changed_after_copy(r: Record, src: Path) -> bool:
+    """納品コピーが済の、捺印が要る行で、原本が納品コピーしたときから変わったか。
+
+    捺印をやり直さずに置き直すと、押していない版が納品されるので、overwrite でも置き直さない。
+    捺印の要らない行（チェックリストなど）は、今までどおり置き直せる。
+    """
+    if r.st_copy != ST_DONE or not r.copy_hash or not stamp_redo_choice(r):
+        return False
+    try:
+        return sha256_of(src) != r.copy_hash
+    except OSError:
+        return False
+
+
 def classify_rows(records: list[Record], cfg, delivery: Delivery, issues: list[Issue]) -> list[Item]:
     """管理表の各行を、コピーするか・なぜ飛ばすかに分ける（records は enrich 済み）。"""
     blocked: dict[str, list[str]] = {}
@@ -170,6 +184,8 @@ def classify_rows(records: list[Record], cfg, delivery: Delivery, issues: list[I
         if src is None or not src.is_file():
             if "元ファイルなし" not in reasons:
                 reasons.append("元ファイルなし")
+        elif _changed_after_copy(r, src):
+            reasons.append(f"納品後に原本が変わった（{restamp_hint(r)}）")
         elif is_editing(src):
             reasons.append("元ファイルが Excel で開かれている")
         if reasons:
