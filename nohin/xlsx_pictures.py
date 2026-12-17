@@ -55,6 +55,17 @@ class Picture:
     name: str             # Excel の「選択」ウィンドウに出る名前
     descr: str = ""       # 代替テキスト
     size_pt: float = 40.0
+    width_emu: int = 0    # 0 でなければ size_pt の代わりにこの幅・高さで貼る（コピーした印影を同じ大きさで貼る）
+    height_emu: int = 0
+
+
+@dataclass
+class PictureData:
+    """シートに貼ってある画像1つの中身（ほかのファイルへ写すため）。"""
+    name: str
+    png: bytes
+    width_emu: int
+    height_emu: int
 
 
 @dataclass
@@ -276,15 +287,23 @@ def in_range(cell: tuple[int, int] | None, rng: CellRange | None) -> bool:
 
 # ---------------------------------------------------------------- 書き込み
 
-def add_pictures(path: str | Path, sheet_name: str, pictures: list[Picture]) -> None:
-    """画像をシートに貼る。一時ファイルに書いてから置き換えるので、途中で失敗しても元のファイルは変わらない。"""
+def add_pictures(path: str | Path, sheet_name: str, pictures: list[Picture],
+                 clear_diagonal: list[CellRange] = ()) -> None:
+    """画像をシートに貼る。clear_diagonal の範囲のセルは、罫線の斜線を消す（ほかの罫線は残す）。
+
+    一時ファイルに書いてから置き換えるので、途中で失敗しても元のファイルは変わらない。
+    """
     path = Path(path)
-    if not pictures:
+    if not pictures and not clear_diagonal:
         return
     with zipfile.ZipFile(path) as zf:
         infos = zf.infolist()
         files = {i.filename: zf.read(i.filename) for i in infos}
-    changed = _apply(files, sheet_name, pictures)
+    changed = _apply(files, sheet_name, pictures) if pictures else {}
+    if clear_diagonal:
+        merged = dict(files)
+        merged.update(changed)
+        changed.update(_clear_diagonals(merged, sheet_name, clear_diagonal))
     tmp = path.with_name(path.name + ".nohin-tmp")
     try:
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as out:
@@ -424,13 +443,14 @@ def _insert_drawing_ref(sheet_xml: bytes, rid: str) -> bytes:
 def _anchor_xml(pic: Picture, geo: Geometry, pid: int, rid: str) -> bytes:
     r1, c1, r2, c2 = pic.range
     size = round(pic.size_pt * EMU_PER_PT)
+    pw, ph = (pic.width_emu, pic.height_emu) if pic.width_emu and pic.height_emu else (size, size)
     width = sum(geo.col(c) for c in range(c1, c2 + 1))
     height = sum(geo.row(r) for r in range(r1, r2 + 1))
-    dx, dy = (width - size) // 2, (height - size) // 2
+    dx, dy = (width - pw) // 2, (height - ph) // 2
     fc, fco = geo.locate(c1, dx, geo.col)
     fr, fro = geo.locate(r1, dy, geo.row)
-    tc, tco = geo.locate(fc, fco + size, geo.col)
-    tr, tro = geo.locate(fr, fro + size, geo.row)
+    tc, tco = geo.locate(fc, fco + pw, geo.col)
+    tr, tro = geo.locate(fr, fro + ph, geo.row)
 
     def marker(tag, c, co, r, ro):
         return (f"<xdr:{tag}><xdr:col>{c - 1}</xdr:col><xdr:colOff>{co}</xdr:colOff>"
@@ -441,7 +461,160 @@ def _anchor_xml(pic: Picture, geo: Geometry, pid: int, rid: str) -> bytes:
            + f"<xdr:pic><xdr:nvPicPr><xdr:cNvPr id=\"{pid}\" name={quoteattr(pic.name)} descr={quoteattr(pic.descr)}/>"
            + '<xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>'
            + f'<xdr:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>'
-           + f'<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{size}" cy="{size}"/></a:xfrm>'
+           + f'<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{pw}" cy="{ph}"/></a:xfrm>'
            + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic>'
            + "<xdr:clientData/></xdr:twoCellAnchor>")
     return xml.encode("utf-8")
+
+
+# ---------------------------------------------------------------- 画像を読む（ほかのファイルへ写す）
+
+def read_pictures(path: str | Path, sheet_name: str, rng: CellRange) -> list[PictureData]:
+    """中心が rng の中にある画像の中身と大きさ。PNG でない画像は返さない（写せないため）。"""
+    with zipfile.ZipFile(path) as zf:
+        names = set(zf.namelist())
+        files = {n: zf.read(n) for n in names if n.endswith((".xml", ".rels"))}
+        sheet = sheet_part(files, sheet_name)
+        drawing = _drawing_part(files, sheet)
+        if drawing is None:
+            return []
+        geo = Geometry(files[sheet], files.get("xl/styles.xml"))
+        rels = {i: p for i, _, p in _read_rels(files, drawing)}
+        out = []
+        for anchor in ET.fromstring(files[drawing]):
+            kind = _local(anchor.tag)
+            if kind not in ("twoCellAnchor", "oneCellAnchor", "absoluteAnchor"):
+                continue
+            pic = next((e for e in anchor if _local(e.tag) == "pic"), None)
+            if pic is None or not in_range(_center(anchor, kind, geo), rng):
+                continue
+            blip = next((e for e in pic.iter() if _local(e.tag) == "blip"), None)
+            media = rels.get(blip.get(f"{{{NS_REL}}}embed", "")) if blip is not None else None
+            if not media or media not in names:
+                continue
+            data = zf.read(media)
+            if not data.startswith(b"\x89PNG"):
+                continue
+            ext = next((e for e in pic.iter() if _local(e.tag) == "ext" and e.get("cx")), None)
+            if ext is not None:
+                w, h = int(ext.get("cx", 0)), int(ext.get("cy", 0))
+            else:
+                w = h = round(40 * EMU_PER_PT)
+            cnv = next((e for e in pic.iter() if _local(e.tag) == "cNvPr"), None)
+            out.append(PictureData(name=cnv.get("name", "") if cnv is not None else "", png=data,
+                                   width_emu=w, height_emu=h))
+        return out
+
+
+# ---------------------------------------------------------------- 罫線の斜線を消す
+
+_XF = re.compile(rb"<(?:[\w.-]+:)?xf\b[^>]*?(?:/>|>.*?</(?:[\w.-]+:)?xf\s*>)", re.S)
+_BORDER = re.compile(rb"<(?:[\w.-]+:)?border\b[^>]*?(?:/>|>.*?</(?:[\w.-]+:)?border\s*>)", re.S)
+
+
+def _block(xml: bytes, local: bytes) -> re.Match:
+    m = re.search(rb"<((?:[\w.-]+:)?" + local + rb")\b[^>]*>(.*?)</\1\s*>", xml, re.S)
+    if m is None:
+        raise PictureError(f"styles.xml に {local.decode()} がありません")
+    return m
+
+
+def _attr(tag: bytes, name: bytes) -> bytes | None:
+    m = re.search(rb"\s" + name + rb'="([^"]*)"', tag)
+    return m.group(1) if m else None
+
+
+def _set_attr(tag: bytes, name: bytes, value: bytes) -> bytes:
+    """開きタグ（の先頭部分）の属性を書き換える（なければ足す）。"""
+    if _attr(tag, name) is not None:
+        return re.sub(rb"(\s" + name + rb'=")[^"]*(")', lambda m: m.group(1) + value + m.group(2), tag, count=1)
+    m = re.match(rb"<[\w.:-]+", tag)
+    return tag[:m.end()] + b" " + name + b'="' + value + b'"' + tag[m.end():]
+
+
+def _without_diagonal(border: bytes) -> bytes | None:
+    """斜線をなくした border。斜線がなければ None。"""
+    head = re.match(rb"<[^>]*>", border).group(0)
+    has = any(_attr(head, a) in (b"1", b"true") for a in (b"diagonalUp", b"diagonalDown"))
+    diag = re.search(rb"<((?:[\w.-]+:)?diagonal)\b([^>]*?)(?:/>|>.*?</\1\s*>)", border, re.S)
+    styled = diag is not None and _attr(diag.group(0), b"style") not in (None, b"none")
+    if not has and not styled:
+        return None
+    new_head = re.sub(rb'\s(diagonalUp|diagonalDown)="[^"]*"', b"", head)
+    out = new_head + border[len(head):]
+    if diag is not None:
+        out = out.replace(diag.group(0), b"<" + diag.group(1) + b"/>", 1)
+    return out
+
+
+def _append(xml: bytes, block: re.Match, items: list[bytes], count: int) -> bytes:
+    """styles.xml の block（cellXfs・borders）の末尾に items を足し、count を直す。"""
+    open_end = xml.index(b">", block.start()) + 1
+    head = _set_attr(xml[block.start():open_end], b"count", str(count).encode())
+    close = xml.rindex(b"</", block.start(), block.end())
+    return xml[:block.start()] + head + xml[open_end:close] + b"".join(items) + xml[close:]
+
+
+def _cell_ref(row: int, col: int) -> str:
+    name = ""
+    while col:
+        col, rem = divmod(col - 1, 26)
+        name = chr(65 + rem) + name
+    return f"{name}{row}"
+
+
+def _clear_diagonals(files: dict[str, bytes], sheet_name: str, ranges) -> dict[str, bytes]:
+    """ranges のセルの書式を、斜線のない罫線の書式に付け替える。書式（xf）と罫線（border）は複製して末尾に足す。"""
+    sheet = sheet_part(files, sheet_name)
+    styles = files.get("xl/styles.xml")
+    if styles is None:
+        return {}
+    xml = files[sheet]
+    xfs_block, borders_block = _block(styles, b"cellXfs"), _block(styles, b"borders")
+    xfs = _XF.findall(xfs_block.group(2))
+    borders = _BORDER.findall(borders_block.group(2))
+    new_xfs: list[bytes] = []
+    new_borders: list[bytes] = []
+    remap: dict[int, int | None] = {}
+
+    def fixed(s: int) -> int | None:
+        if s in remap:
+            return remap[s]
+        remap[s] = None
+        if s >= len(xfs):
+            return None
+        xf = xfs[s]
+        bid = int(_attr(re.match(rb"<[^>]*>", xf).group(0), b"borderId") or b"0")
+        if bid >= len(borders):
+            return None
+        nb = _without_diagonal(borders[bid])
+        if nb is None:
+            return None
+        new_borders.append(nb)
+        head = re.match(rb"<[^>]*?(?=/?>)", xf).group(0)
+        head2 = _set_attr(_set_attr(head, b"borderId", str(len(borders) + len(new_borders) - 1).encode()),
+                          b"applyBorder", b"1")
+        new_xfs.append(head2 + xf[len(head):])
+        remap[s] = len(xfs) + len(new_xfs) - 1
+        return remap[s]
+
+    changed = False
+    for r1, c1, r2, c2 in ranges:
+        for r in range(r1, r2 + 1):
+            for c in range(c1, c2 + 1):
+                ref = _cell_ref(r, c).encode()
+                m = re.search(rb"<(?:[\w.-]+:)?c\b[^>]*?\sr=\"" + ref + rb"\"[^>]*?(?=/?>)", xml)
+                if m is None:
+                    continue
+                s = int(_attr(m.group(0), b"s") or b"0")
+                ns = fixed(s)
+                if ns is None:
+                    continue
+                xml = xml[:m.start()] + _set_attr(m.group(0), b"s", str(ns).encode()) + xml[m.end():]
+                changed = True
+    if not changed:
+        return {}
+    styles = _append(styles, borders_block, new_borders, len(borders) + len(new_borders))
+    xfs_block = _block(styles, b"cellXfs")
+    styles = _append(styles, xfs_block, new_xfs, len(xfs) + len(new_xfs))
+    return {sheet: xml, "xl/styles.xml": styles}

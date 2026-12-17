@@ -46,6 +46,12 @@ RV_IN_060 = rv_name("060", "社内", 1, TAG)
 CL_IN_040 = cl_name("040", "社内", 1, TAG)
 CL_EX_040 = cl_name("040", "社外", 1, TAG)
 CL_IN_060 = cl_name("060", "社内", 1, TAG)
+# doc_stamp のパターンだけ: 070（単体試験の消化）の成績書と、その社内レビュー
+DOC_UR = "単体試験成績書_S.xlsx"
+RV_IN_070 = rv_name("070", "社内", 1, TAG)
+CL_IN_070 = cl_name("070", "社内", 1, TAG)
+# 設計書の変更履歴の版（日付, 版, 担当）
+HISTORY = [("2026/11/20", "1.0", HANDLER), ("2026/12/9", "1.1", HANDLER)]
 
 
 def rv_dir(code: str, side: str) -> str:
@@ -62,6 +68,9 @@ SRC = {
     CL_IN_040: f"{rv_dir('040', '社内')}/{CL_IN_040}",
     CL_EX_040: f"{rv_dir('040', '社外')}/{CL_EX_040}",
     CL_IN_060: f"{rv_dir('060', '社内')}/{CL_IN_060}",
+    DOC_UR: f"{FOLDERS['070']}/{DOC_UR}",
+    RV_IN_070: f"{rv_dir('070', '社内')}/{RV_IN_070}",
+    CL_IN_070: f"{rv_dir('070', '社内')}/{CL_IN_070}",
 }
 # 期待するステータス（指摘展開, 自社捺印, 取引先送付, 取引先捺印, 納品コピー）
 INITIAL = {
@@ -104,25 +113,38 @@ def _write_config(out: Path, *, return_dir: bool = False) -> None:
     (out / "config.toml").write_text(cfg, encoding="utf-8")
 
 
-def make_scenario(out: Path, *, planned: bool = False, leftover: bool = False, return_dir: bool = False) -> Path:
+def make_scenario(out: Path, *, planned: bool = False, leftover: bool = False, return_dir: bool = False,
+                  doc_stamp: bool = False) -> Path:
     """基本の案件を out に作り直す。
 
     planned   : 単体の社内レビュー記録表を置かない（未着の行になる）
     leftover  : 納品先に前回の納品の残り（設計の社内レビュー記録表の古い版と、管理表にないファイル）を置く
     return_dir: 取引先が「返却」フォルダに返す設定（config.toml の [exchange] return_mode）にする
+    doc_stamp : ドキュメントを本物の形（設計書の変更履歴・試験の表紙）にし、stamp_documents = true にする。
+                070（単体試験の消化）の成績書と社内レビューも足す（11行）
     """
+    from tests.doc_dummy import write_design_doc, write_test_cover
+
     if out.exists():
         shutil.rmtree(out)
     src = out / "src" / PROJECT
-    write_book(src / SRC[DOC_DESIGN], "機能設計書（シナリオ用）")
-    write_book(src / SRC[DOC_UT], "単体試験仕様書（シナリオ用）")
+    codes = ("040", "060", "070") if doc_stamp else ("040", "060")
+    if doc_stamp:
+        write_design_doc(src / SRC[DOC_DESIGN], HISTORY, pattern=2)
+        write_test_cover(src / SRC[DOC_UT], created="2026/11/25")
+        write_test_cover(src / SRC[DOC_UR], report=True, created="2026/12/5")
+        write_review_record(src / SRC[RV_IN_070], [])
+        write_book(src / SRC[CL_IN_070], "チェックリスト（シナリオ用）")
+    else:
+        write_book(src / SRC[DOC_DESIGN], "機能設計書（シナリオ用）")
+        write_book(src / SRC[DOC_UT], "単体試験仕様書（シナリオ用）")
     write_review_record(src / SRC[RV_IN_040], COMPLETE)
     write_review_record(src / SRC[RV_EX_040], COMPLETE)
     if not planned:
         write_review_record(src / SRC[RV_IN_060], [])            # 指摘なし（R責任者は実施日で押す）
     for name in (CL_IN_040, CL_EX_040, CL_IN_060):
         write_book(src / SRC[name], "チェックリスト（シナリオ用）")
-    for code in ("040", "060"):
+    for code in codes:
         (src / FOLDERS[code] / "back").mkdir(parents=True, exist_ok=True)
         for base in ("teams", "own_teams"):                       # Teams のフォルダはある前提
             (out / base / PROJECT / FOLDERS[code] / "成果物").mkdir(parents=True, exist_ok=True)
@@ -135,7 +157,8 @@ def make_scenario(out: Path, *, planned: bool = False, leftover: bool = False, r
     (out / "delivery.toml").write_text(
         '[delivery]\nname = "シナリオ納品"\nwork_dir = "work"\n'
         'dest_root = "dest"\nteams_root = "teams"\nown_teams_root = "own_teams"\n\n'
-        f'[[projects]]\nname = "{PROJECT}"\nroot = "src/{PROJECT}"\nprocesses = ["040", "060"]\n',
+        f'[[projects]]\nname = "{PROJECT}"\nroot = "src/{PROJECT}"\nprocesses = {list(codes)!r}\n'.replace("'", '"')
+        + ("stamp_documents = true\n" if doc_stamp else ""),
         encoding="utf-8")
     return out
 
@@ -279,7 +302,7 @@ def partner_return(out: Path, *, skip_approval: tuple[str, ...] = (), age_second
     return returned
 
 
-PATTERNS = ("basic", "planned", "leftover", "return_dir", "standard", "missing")
+PATTERNS = ("basic", "planned", "leftover", "return_dir", "doc_stamp", "standard", "missing")
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="シナリオテスト用のデータを作る")
@@ -287,7 +310,7 @@ if __name__ == "__main__":
     ap.add_argument("--pattern", choices=PATTERNS, default="standard",
                     help="standard: 実際に近い納品（3案件） / missing: standard から記録表・チェックリストを抜く / "
                          "basic: 小さな1案件 / planned: basic に未着あり / leftover: 納品先に前回の残り / "
-                         "return_dir: 返却フォルダに返す")
+                         "return_dir: 返却フォルダに返す / doc_stamp: basic のドキュメントを本物の形にして stamp で押す")
     ap.add_argument("--partner-return", action="store_true",
                     help="データを作らず、送ったまま返っていないファイルを取引先が押して返したことにする")
     ap.add_argument("--skip-approval", action="append", default=[], metavar="ファイル名",

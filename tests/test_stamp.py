@@ -238,7 +238,7 @@ class StampCommandTest(unittest.TestCase):
         code, out = self.stamp("overwrite")
         self.assertEqual(code, 0, out)
         self.assertEqual(len(self.names(RV_A)), 5)
-        self.assertIn("押す記録表・済にできる記録表がない", out)
+        self.assertIn("押すファイル・済にできるファイルがない", out)
 
     def test_manual_stamp_counts_as_stamped(self):
         # 指摘なしの記録表に、人が R責任者の印（画像）を押した

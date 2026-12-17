@@ -1,4 +1,12 @@
-"""② 自社捺印（stamp）: 社内レビュー記録表の捺印欄に印影の画像を貼る。
+"""② 自社捺印（stamp）: 社内レビュー記録表と、ドキュメント本体の捺印欄に印影の画像を貼る。
+
+ドキュメント本体（delivery.toml で stamp_documents = true の案件だけ。探し方は nohin/doc_forms.py）:
+- 設計書: 変更履歴の、日付が入っている最後の版の「担当」に、担当者の名前・その版の日付で押す
+- 試験の仕様書: 表紙の仕様書側の「作成」（単体は「承認」も）に、作成日で押す
+- 試験の成績書: 表紙の成績書側の「作成」（単体は「承認」も）に押す。作成・承認の枠に消し忘れの斜線があれば消す。
+  仕様書側が空なら、対の仕様書（同じ案件・ファイル名の「_」から後ろが同じ）の仕様書側の印影を、同じ大きさで写す
+
+社内レビュー記録表:
 
 押す欄（config.toml の [stamp] slots で選ぶ。既定は3つとも）:
 - 変更承認（行ごと）: 承認者の名前、日付は指摘日
@@ -23,15 +31,16 @@ from datetime import date, datetime
 from pathlib import Path
 
 from .config import SLOT_APPROVAL, SLOT_CHANGE, SLOT_CONFIRM, Delivery
+from .doc_forms import ROLE_APPROVE, ROLE_CREATE, SIDE_REPORT, SIDE_SPEC, Frame, read_cover, read_history
 from .deliver import MAX_LIST, Output, _no, _print_stats
-from .fileops import CopyError, backup_file, copy_verified, is_editing, reset_stats
+from .fileops import CopyError, backup_file, copy_verified, is_editing, norm_key, reset_stats
 from .manifest import ensure_not_open, read_manifest, save_manifest
 from .redo import apply_redo
-from .model import (KIND_RV, LEVEL_ERROR, ST_DONE, ST_NA, ST_NG, TARGET_AUTO, TARGET_CHECK, TARGET_EXCLUDE,
-                    TARGET_MANUAL, Record)
+from .model import (KIND_DOC, KIND_RV, LEVEL_ERROR, ST_DONE, ST_NA, ST_NG, TARGET_AUTO, TARGET_CHECK,
+                    TARGET_EXCLUDE, TARGET_MANUAL, Record)
 from .refresh import refresh
 from .review_table import READABLE_EXTS, CellRange, ReviewTableResult, range_label, read_review_table
-from .xlsx_pictures import Picture, add_pictures, in_range, placed_pictures
+from .xlsx_pictures import Picture, add_pictures, in_range, placed_pictures, read_pictures
 
 STAMP_MODES = ("list", "overwrite")
 STAMP_LABEL = "自社捺印"
@@ -48,6 +57,11 @@ CAT_MANUAL = "手動"
 CAT_CHECK = "要確認"
 CAT_EXCLUDE = "除外"
 
+FORM_RV, FORM_HISTORY, FORM_COVER = "記録表", "変更履歴", "表紙"
+ROLE_HANDLER = "担当"
+HANDLER_ROLES = (SLOT_CONFIRM, ROLE_HANDLER, ROLE_CREATE)       # 担当者（[stamp] handler・管理表の「対応者」）の名前で押す欄
+APPROVER_ROLES = (SLOT_CHANGE, SLOT_APPROVAL, ROLE_APPROVE)     # 承認者（[stamp] approver・管理表の「承認者」）の名前で押す欄
+
 
 @dataclass
 class Slot:
@@ -56,6 +70,10 @@ class Slot:
     range: CellRange | None
     name: str = ""
     date: date | None = None
+    png: bytes | None = None   # ほかのファイル（仕様書）から写す印影。あれば印影を作らずにこれを貼る
+    width_emu: int = 0
+    height_emu: int = 0
+    source: str = ""           # 写したファイルの名前
 
 
 @dataclass
@@ -70,6 +88,8 @@ class Plan:
     manual: list[str] = field(default_factory=list)     # 手で押す欄（理由つき）
     approval: CellRange | None = None
     approval_date: date | None = None
+    form: str = FORM_RV
+    clear: list[CellRange] = field(default_factory=list)   # 罫線の斜線を消す枠
 
     @property
     def complete_after(self) -> bool:
@@ -87,21 +107,37 @@ def _stamp_ts() -> str:
 
 # ---------------------------------------------------------------- 分類
 
-def is_target(r: Record) -> bool:
-    """自社捺印を stamp で扱う行: 自社捺印が要るレビュー記録表（社内）。"""
-    return r.kind == KIND_RV and r.st_self != ST_NA
+def is_target(r: Record, cfg=None, delivery: Delivery | None = None) -> bool:
+    """自社捺印を stamp で扱う行: 自社捺印が要るレビュー記録表（社内）と、押せるドキュメント。"""
+    if r.st_self == ST_NA:
+        return False
+    if r.kind == KIND_RV:
+        return True
+    return is_doc_target(r, cfg, delivery)
 
 
-def plan_rows(records: list[Record], cfg) -> list[Plan]:
+def is_doc_target(r: Record, cfg, delivery: Delivery | None) -> bool:
+    """ドキュメントの行で、stamp_documents = true の案件の、[doc_stamp] に書いた文書。"""
+    return (cfg is not None and delivery is not None and r.kind == KIND_DOC and r.st_self != ST_NA
+            and r.doc_name in cfg.doc_stamp.doc_names and delivery.project(r.project).stamp_documents)
+
+
+def manual_docs(records: list[Record], cfg, delivery: Delivery | None) -> list[Record]:
+    """自社捺印が未のドキュメントで、stamp では押さないもの（手で押す）。"""
+    return [r for r in records if r.kind == KIND_DOC and r.st_self not in (ST_NA, ST_DONE) and not r.planned
+            and r.target != TARGET_EXCLUDE and not is_doc_target(r, cfg, delivery)]
+
+
+def plan_rows(records: list[Record], cfg, delivery: Delivery | None = None) -> list[Plan]:
     plans = []
     for r in records:
-        if not is_target(r) or r.planned:  # 未着の行はまだファイルがない
+        if not is_target(r, cfg, delivery) or r.planned:  # 未着の行はまだファイルがない
             continue
-        plans.append(_plan(r, cfg))
+        plans.append(_plan(r, cfg, records))
     return plans
 
 
-def _plan(r: Record, cfg) -> Plan:
+def _plan(r: Record, cfg, records: list[Record] = ()) -> Plan:
     if r.target == TARGET_EXCLUDE:
         return Plan(r, CAT_EXCLUDE)
     if r.target == TARGET_CHECK:
@@ -121,6 +157,11 @@ def _plan(r: Record, cfg) -> Plan:
         return Plan(r, CAT_BLOCKED, note=f"{src.suffix} には貼れません（.xlsx / .xlsm のみ）")
     if is_editing(src):
         return Plan(r, CAT_BLOCKED, note="元ファイルが Excel で開かれている")
+    if r.kind != KIND_RV:
+        try:
+            return _finish(_doc_plan(r, src, cfg, records))
+        except Exception as e:  # 1ファイルの想定外の問題で、全体を止めない
+            return Plan(r, CAT_BLOCKED, note=f"読めない（{type(e).__name__}: {e}）")
     try:
         res = read_review_table(src, cfg.review_table)
         if not res.readable:
@@ -130,8 +171,13 @@ def _plan(r: Record, cfg) -> Plan:
         pics = placed_pictures(src, res.sheet)
     except Exception as e:  # 1ファイルの想定外の問題で、全体を止めない
         return Plan(r, CAT_BLOCKED, note=f"読めない（{type(e).__name__}: {e}）")
-    p = _slots(r, res, [x.center for x in pics], cfg)
-    if p.stamps:
+    return _finish(_slots(r, res, [x.center for x in pics], cfg))
+
+
+def _finish(p: Plan) -> Plan:
+    if p.cat:
+        return p
+    if p.stamps or p.clear:
         p.cat = CAT_STAMP
     elif p.complete_after:
         p.cat = CAT_READY
@@ -207,13 +253,156 @@ def _slots(r: Record, res: ReviewTableResult, centers, cfg) -> Plan:
     return p
 
 
+# ---------------------------------------------------------------- ドキュメント本体
+
+def _doc_plan(r: Record, src: Path, cfg, records) -> Plan:
+    ds = cfg.doc_stamp
+    if r.doc_name in ds.history_docs:
+        return _history_plan(r, src, cfg)
+    return _cover_plan(r, src, cfg, records)
+
+
+def _doc_names(r: Record, cfg) -> dict[str, str]:
+    handler = r.handler.strip() or cfg.handler.strip()
+    approver = r.approver.strip() or cfg.approver.strip()
+    return {**{x: handler for x in HANDLER_ROLES}, **{x: approver for x in APPROVER_ROLES}}
+
+
+def _judge_frame(p: Plan, role: str, where: str, fr: Frame, when: date | None, names: dict[str, str],
+                 centers, waiting_date: str = "") -> None:
+    if fr.text or any(in_range(c, fr.box) for c in centers):
+        p.filled += 1
+        return
+    label = f"{where} {role}"
+    if when is None:
+        p.waiting.append(f"{label}（{waiting_date or '日付がない'}）")
+    elif not names[role]:
+        col, key = ("対応者", "handler") if role in HANDLER_ROLES else ("承認者", "approver")
+        p.waiting.append(f"{label}（管理表の「{col}」と config.toml の [stamp] {key} が空）")
+    else:
+        p.stamps.append(Slot(role, where, fr.box, names[role], when))
+
+
+def _history_plan(r: Record, src: Path, cfg) -> Plan:
+    res = read_history(src, cfg.doc_stamp)
+    if not res.readable:
+        return Plan(r, CAT_BLOCKED, note=res.error)
+    p = Plan(r, "", sheet=res.sheet, form=FORM_HISTORY)
+    if res.manual:
+        p.manual.append(f"変更履歴（{res.manual}）")
+        return p
+    if res.waiting:
+        p.waiting.append(f"変更履歴（{res.waiting}）")
+        return p
+    v = res.target
+    p.approval, p.approval_date = v.stamp.box, v.date
+    centers = [x.center for x in placed_pictures(src, res.sheet)]
+    _judge_frame(p, ROLE_HANDLER, f"変更履歴 {res.target_no} 番目の版", v.stamp, v.date, _doc_names(r, cfg), centers)
+    return p
+
+
+def _cover_plan(r: Record, src: Path, cfg, records) -> Plan:
+    ds = cfg.doc_stamp
+    res = read_cover(src, ds)
+    if not res.readable:
+        return Plan(r, CAT_BLOCKED, note=res.error)
+    p = Plan(r, "", sheet=res.sheet, form=FORM_COVER)
+    if res.manual:
+        p.manual.append(f"表紙（{res.manual}）")
+        return p
+    is_report = r.doc_name in ds.report_docs
+    own = res.sides[SIDE_REPORT if is_report else SIDE_SPEC]
+    roles = [ROLE_CREATE] + ([ROLE_APPROVE] if r.doc_name in ds.approve_docs else [])
+    lacking = [x for x in roles if x not in own.frames]
+    if lacking:
+        p.manual.append(f"{own.side}（「{'・'.join(lacking)}」の枠が見つからない）")
+        return p
+    centers = [x.center for x in placed_pictures(src, res.sheet)]
+    names = _doc_names(r, cfg)
+    p.approval, p.approval_date = own.frames[ROLE_CREATE].box, res.date
+    for role in roles:
+        fr = own.frames[role]
+        if fr.diagonal:
+            if not is_report:  # 仕様書の自社の枠に斜線があるのは想定外
+                p.manual.append(f"{own.side} {role}（枠に斜線がある）")
+                continue
+            p.clear.append(fr.box)
+        _judge_frame(p, role, own.side, fr, res.date, names, centers, waiting_date=res.waiting)
+    if is_report:
+        other = own.frames.get(ROLE_APPROVE)
+        if ROLE_APPROVE not in roles and other is not None and other.diagonal:
+            p.clear.append(other.box)  # 結合の承認は取引先が押すので、斜線を消して空けておく
+        _plan_copy(p, r, res.sides[SIDE_SPEC], roles, centers, cfg, records)
+    return p
+
+
+def _item(name: str) -> str:
+    stem = Path(name).stem
+    return norm_key(stem.split("_", 1)[1]) if "_" in stem else ""
+
+
+def pair_spec(r: Record, records, cfg) -> tuple[Record | None, str]:
+    """成績書の対の仕様書（同じ案件で、ファイル名の「_」から後ろが同じ）。見つからなければ理由を返す。"""
+    ds = cfg.doc_stamp
+    i = ds.report_docs.index(r.doc_name) if r.doc_name in ds.report_docs else -1
+    if not 0 <= i < len(ds.spec_docs):
+        return None, "対の仕様書の文書名が決まらない（[doc_stamp] の report_docs と spec_docs を同じ順に書く）"
+    spec_name = ds.spec_docs[i]
+    found = [x for x in records if x.project == r.project and x.doc_name == spec_name and not x.planned
+             and x.target != TARGET_EXCLUDE and _item(x.filename) == _item(r.filename)]
+    if not found:
+        return None, f"仕様書が見つからない（{spec_name}_{Path(r.filename).stem.split('_', 1)[-1]}）"
+    if len(found) > 1:
+        return None, f"仕様書が2つ以上ある（{'、'.join(x.filename for x in found)}）"
+    return found[0], ""
+
+
+def _plan_copy(p: Plan, r: Record, side, roles: list[str], centers, cfg, records) -> None:
+    """成績書の仕様書側が空なら、対の仕様書の仕様書側の印影を写す。"""
+    empty = []
+    for role in roles:
+        fr = side.frames.get(role)
+        if fr is None:
+            p.manual.append(f"{SIDE_SPEC} {role}（枠が見つからない）")
+        elif fr.text or any(in_range(c, fr.box) for c in centers):
+            p.filled += 1
+        else:
+            empty.append((role, fr))
+    if not empty:
+        return
+    label = f"{SIDE_SPEC} {'・'.join(x for x, _ in empty)}"
+    spec, why = pair_spec(r, records, cfg)
+    if spec is None:
+        p.manual.append(f"{label}（{why}）")
+        return
+    path = Path(spec.src) if spec.src else None
+    if path is None or not path.is_file():
+        p.manual.append(f"{label}（仕様書のファイルがない: {spec.filename}）")
+        return
+    sres = read_cover(path, cfg.doc_stamp)
+    if not sres.readable or sres.manual:
+        p.manual.append(f"{label}（仕様書の表紙を読めない: {sres.error or sres.manual}）")
+        return
+    for role, fr in empty:
+        sfr = sres.sides[SIDE_SPEC].frames.get(role)
+        pics = read_pictures(path, sres.sheet, sfr.box) if sfr else []
+        if not pics:
+            p.waiting.append(f"{SIDE_SPEC} {role}（仕様書が未捺印: {spec.filename}）")
+        elif len(pics) > 1:
+            p.manual.append(f"{SIDE_SPEC} {role}（仕様書の枠に画像が2つ以上ある: {spec.filename}）")
+        else:
+            x = pics[0]
+            p.stamps.append(Slot(role, SIDE_SPEC, fr.box, png=x.png, width_emu=x.width_emu,
+                                 height_emu=x.height_emu, source=spec.filename))
+
+
 # ---------------------------------------------------------------- 表示
 
-def print_plan(plans: list[Plan], out: Output) -> None:
+def print_plan(plans: list[Plan], out: Output, docs_by_hand: int = 0) -> None:
     by: dict[str, list[Plan]] = {}
     for p in plans:
         by.setdefault(p.cat, []).append(p)
-    stamp = by.get(CAT_STAMP, [])
+    stamp = [p for p in by.get(CAT_STAMP, []) if p.form == FORM_RV]
     total = sum(len(p.stamps) for p in stamp)
     out(f"押す記録表（社内レビュー記録表）: {len(stamp)} 件（印影 {total} 個）")
     for p in stamp:
@@ -224,6 +413,22 @@ def print_plan(plans: list[Plan], out: Output) -> None:
         for s in p.stamps:
             out(f"      {s.where} {s.role}: 枠 {range_label(s.range)}  {s.date.isoformat()}  {s.name}")
         _print_rest(p, out)
+
+    docs = [p for p in by.get(CAT_STAMP, []) if p.form != FORM_RV]
+    if docs:
+        out()
+        out(f"押すドキュメント: {len(docs)} 件（印影 {sum(len(p.stamps) for p in docs)} 個）")
+        for p in docs:
+            after = "押したあと自社捺印を済にする" if p.complete_after else "押したあとも残りの欄がある"
+            out(f"  {_no(p.rec)}  {p.rec.filename}  {p.form}（{after}）")
+            for box in p.clear:
+                out(f"      斜線を消す: 枠 {range_label(box)}")
+            for s in p.stamps:
+                if s.png is not None:
+                    out(f"      {s.where} {s.role}: 枠 {range_label(s.range)}  ← {s.source} から写す")
+                else:
+                    out(f"      {s.where} {s.role}: 枠 {range_label(s.range)}  {s.date.isoformat()}  {s.name}")
+            _print_rest(p, out)
 
     ready = by.get(CAT_READY, [])
     if ready:
@@ -257,6 +462,8 @@ def print_plan(plans: list[Plan], out: Output) -> None:
             out(f"  {cat} {len(rows)} 件  " + "、".join(f"{_no(p.rec)} {p.rec.filename}" for p in rows))
         else:
             out(f"  {cat} {len(rows)} 件")
+    if docs_by_hand:
+        out(f"  ドキュメント（手で押す。stamp_documents が false の案件・[doc_stamp] にない文書） {docs_by_hand} 件")
 
 
 def _print_rest(p: Plan, out: Output) -> None:
@@ -270,6 +477,9 @@ def _print_rest(p: Plan, out: Output) -> None:
 # ---------------------------------------------------------------- 書き込み
 
 def _picture(s: Slot, png: bytes, size: float) -> Picture:
+    if s.png is not None:
+        return Picture(range=s.range, png=s.png, width_emu=s.width_emu, height_emu=s.height_emu,
+                       name=f"{PICTURE_PREFIX} {s.where} {s.role}", descr=f"{PICTURE_PREFIX}:copy:{s.source}")
     d = s.date.isoformat()
     return Picture(range=s.range, png=png, size_pt=size,
                    name=f"{PICTURE_PREFIX} {s.role} {s.where}",
@@ -284,6 +494,8 @@ def _render_all(plans: list[Plan], cfg) -> dict[tuple[str, date], bytes]:
     images: dict[tuple[str, date], bytes] = {}
     for p in plans:
         for s in p.stamps:
+            if s.png is not None:
+                continue
             key = (s.name, s.date)
             if key not in images:
                 images[key], _ = render_png(cfg.department, s.date.strftime(si.date_format), s.name, si)
@@ -302,17 +514,31 @@ def _record_names(p: Plan) -> None:
     """config.toml の名前で押したときは、管理表の空の「承認者」「対応者」にその名前を残す。"""
     r = p.rec
     for s in p.stamps:
-        if s.role == SLOT_CONFIRM and not r.handler.strip():
+        if s.png is not None:
+            continue
+        if s.role in HANDLER_ROLES and not r.handler.strip():
             r.handler = s.name
-        elif s.role in (SLOT_CHANGE, SLOT_APPROVAL) and not r.approver.strip():
+        elif s.role in APPROVER_ROLES and not r.approver.strip():
             r.approver = s.name
 
 
 def _verify(src: Path, p: Plan, before: int, cfg) -> str:
     """貼ったあとのファイルを読み直す。問題があれば理由を返す。"""
-    res = read_review_table(src, cfg.review_table)
-    if not res.readable or not res.has_table or res.sheet != p.sheet:
-        return "貼ったあとのファイルで指摘の表を読めない"
+    if p.form == FORM_HISTORY:
+        res = read_history(src, cfg.doc_stamp)
+        if not res.readable or res.sheet != p.sheet:
+            return "貼ったあとのファイルで変更履歴を読めない"
+    elif p.form == FORM_COVER:
+        res = read_cover(src, cfg.doc_stamp)
+        if not res.readable or res.sheet != p.sheet:
+            return "貼ったあとのファイルで表紙を読めない"
+        left = [f for side in res.sides.values() for f in side.frames.values() if f.box in p.clear and f.diagonal]
+        if left:
+            return "貼ったあとのファイルで斜線が消えていない"
+    else:
+        res = read_review_table(src, cfg.review_table)
+        if not res.readable or not res.has_table or res.sheet != p.sheet:
+            return "貼ったあとのファイルで指摘の表を読めない"
     after = len(placed_pictures(src, p.sheet))
     if after != before + len(p.stamps):
         return f"貼ったあとの画像の数が合わない（前 {before}・後 {after}・貼った {len(p.stamps)}）"
@@ -329,8 +555,9 @@ def _stamp_file(p: Plan, src: Path, images, backup_root: Path, cfg) -> str:
     except Exception as e:
         return f"原本を退避できません（{type(e).__name__}: {e}）。原本は変えていません"
     try:
-        pics = [_picture(s, images[(s.name, s.date)], cfg.stamp_image.diameter) for s in p.stamps]
-        add_pictures(src, p.sheet, pics)
+        pics = [_picture(s, images[(s.name, s.date)] if s.png is None else s.png, cfg.stamp_image.diameter)
+                for s in p.stamps]
+        add_pictures(src, p.sheet, pics, clear_diagonal=p.clear)
         why = _verify(src, p, before, cfg)
     except Exception as e:
         why = f"{type(e).__name__}: {e}"
@@ -354,16 +581,16 @@ def run_stamp(cfg, delivery: Delivery, mode: str) -> int:
     now = _now()
     _, issues = refresh(records, cfg, delivery, [], confirmed, now)
     blocked = {rid for i in issues if i.level == LEVEL_ERROR and i.category == "元ファイルなし" for rid in i.row_ids}
-    plans = plan_rows(records, cfg)
+    plans = plan_rows(records, cfg, delivery)
     for p in plans:
         if p.rec.id in blocked and p.cat in (CAT_STAMP, CAT_READY, CAT_WAIT):
-            p.cat, p.note, p.stamps = CAT_BLOCKED, "元ファイルなし", []
+            p.cat, p.note, p.stamps, p.clear = CAT_BLOCKED, "元ファイルなし", [], []
 
     out(f"自社捺印（モード: {mode}）")
     out(f"管理表: {path}")
     out(f"押す欄: {'・'.join(cfg.stamp_slots) or 'なし'}（config.toml の [stamp] slots）")
     out()
-    print_plan(plans, out)
+    print_plan(plans, out, len(manual_docs(records, cfg, delivery)))
     out()
 
     if mode == "list":
@@ -374,7 +601,7 @@ def run_stamp(cfg, delivery: Delivery, mode: str) -> int:
     ts = _stamp_ts()
     targets = [p for p in plans if p.cat in (CAT_STAMP, CAT_READY)]
     if not targets:
-        out("押す記録表・済にできる記録表がないため、何も変更していません。")
+        out("押すファイル・済にできるファイルがないため、何も変更していません。")
         _print_stats(out, started)
         out(f"ログ: {out.save(delivery.work_dir, f'stamp-{mode}', ts)}")
         return 0
@@ -396,7 +623,7 @@ def run_stamp(cfg, delivery: Delivery, mode: str) -> int:
     failed: list[str] = []
     for p in targets:
         rec, src = p.rec, Path(p.rec.src)
-        if p.stamps:
+        if p.stamps or p.clear:
             why = _stamp_file(p, src, images, backup_root, cfg)
             if why:
                 rec.st_self = ST_NG
@@ -414,7 +641,7 @@ def run_stamp(cfg, delivery: Delivery, mode: str) -> int:
     summary, issues = refresh(records, cfg, delivery, [], confirmed, now)
     save_manifest(path, records, issues, summary.rows, confirmed, request=summary.request)
 
-    out(f"印影を貼った記録表: {stamped} 件（印影 {pictures} 個）。"
+    out(f"印影を貼ったファイル: {stamped} 件（印影 {pictures} 個）。"
         f"自社捺印を済にした行: {done} 件")
     if stamped:
         out(f"貼る前の原本の退避先: {backup_root / '作業元'}")

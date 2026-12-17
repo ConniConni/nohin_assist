@@ -258,7 +258,7 @@ class StandardDeliveryTest(ScenarioBase):
 
         # もう一度流しても何も増えない（二重に押さない・送らない・コピーしない）
         before = self.snapshot()
-        self.assertIn("押す記録表・済にできる記録表がない", self.cmd("stamp", "--mode", "overwrite"))
+        self.assertIn("押すファイル・済にできるファイルがない", self.cmd("stamp", "--mode", "overwrite"))
         self.cmd("send", "--mode", "check")
         self.cmd("deliver", "--mode", "check")
         self.assertIn("判定: 完了", self.cmd("collect"))
