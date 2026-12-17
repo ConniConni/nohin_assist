@@ -24,7 +24,7 @@ from nohin.manifest import read_manifest
 from nohin.review_table import read_review_table
 from nohin.xlsx_pictures import Picture, add_pictures, placed_pictures
 from tests.dummy import COMPLETE, IN_ACTION, Finding, cl_name, rv_name, touch, write_review_record
-from tests.scenario_data import (APPROVER, CL_IN_040, DOC_DESIGN, DOC_UT, MISSING, PARTNER, PROJECT, QUARTER,
+from tests.scenario_data import (APPROVER, CL_IN_040, DOC_DESIGN, DOC_UR, DOC_UT, MISSING, PARTNER, PROJECT, QUARTER,
                                  RV_EX_040, RV_IN_040, RV_IN_060, SRC, item_root, make_scenario, make_standard,
                                  partner_return, standard_files, teams_rel, write_book)
 from tests.test_exchange import FAKE_PNG, age, stamp_partner_pictures
@@ -265,6 +265,32 @@ class StandardDeliveryTest(ScenarioBase):
         work = str(self.root / "work")
         changed = [p for p, t in self.snapshot().items() if before.get(p) != t]
         self.assertTrue(all(p.startswith(work) for p in changed), changed)  # 変わったのは管理表とログだけ
+
+
+@needs_pil
+class DocumentStampTest(ScenarioBase):
+    """A-2: ドキュメントの自社捺印も stamp で押す（stamp_documents = true の案件）。手で済にするのは指摘展開だけ。"""
+    data = {"doc_stamp": True}
+
+    def test_documents_stamped_by_tool(self):
+        self.collect()
+        for name, r in self.records().items():
+            if r.st_share == "未":
+                self.edit(name, 指摘展開="済")
+        out = self.cmd("stamp")
+        self.assertIn("押すドキュメント: 3 件", out)
+        self.assertIn(f"まだ押せない: 仕様書側 作成（仕様書が未捺印: {DOC_UT}）", out)
+
+        self.cmd("stamp", "--mode", "overwrite")       # 設計書・仕様書・成績書の成績書側を押す
+        recs = self.records()
+        self.assertEqual([recs[n].st_self for n in (DOC_DESIGN, DOC_UT, DOC_UR)], ["済", "済", "未"])
+        self.cmd("stamp", "--mode", "overwrite")       # 仕様書の印影を成績書の仕様書側に写す
+        self.assertEqual(self.records()[DOC_UR].st_self, "済")
+        self.assertIn("押すファイル・済にできるファイルがない", self.cmd("stamp", "--mode", "overwrite"))
+
+        self.exchange()
+        self.deliver()
+        self.assert_complete()
 
 
 # ================================================================ B ファイルの不足・遅れ・置き場所
