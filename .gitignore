@@ -14,3 +14,6 @@ _backup/
 
 # 動作確認用に生成したダミー
 demo/
+
+# シナリオテスト用に生成したデータ（python -m tests.scenario_data）
+scenario/
