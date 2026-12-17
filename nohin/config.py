@@ -93,6 +93,36 @@ class ExchangeConfig:
     settle_minutes: int = 2  # Teams 側の更新からこの分数が経つまでは、同期中とみなして取り込まない
 
 
+@dataclass(frozen=True)
+class DocStampConfig:
+    """ドキュメント本体への自社捺印（stamp）。見出し・ラベルを探して、その下の枠に押す。文字は正規化して比較する。
+
+    押すのは delivery.toml の [[projects]] で stamp_documents = true の案件だけ。
+    """
+    # 設計書: 変更履歴の、日付が入っている最後の版の「担当」に押す
+    history_docs: tuple[str, ...] = ("機能設計書",)
+    history_sheet_names: tuple[str, ...] = ("変更履歴",)
+    history_date_labels: tuple[str, ...] = ("日付",)
+    history_stamp_labels: tuple[str, ...] = ("担当",)
+    # 試験の仕様書・成績書: 表紙の仕様書側・成績書側の「作成」（と「承認」）に押す
+    spec_docs: tuple[str, ...] = ("単体試験仕様書", "結合試験仕様書")
+    report_docs: tuple[str, ...] = ("単体試験成績書", "結合試験成績書")
+    approve_docs: tuple[str, ...] = ("単体試験仕様書", "単体試験成績書")  # 承認の欄も自社が押す文書
+    spec_headings: tuple[str, ...] = ("UD仕様書", "SD仕様書")
+    report_headings: tuple[str, ...] = ("UD成績書", "SD成績書")
+    create_labels: tuple[str, ...] = ("作成",)
+    review_labels: tuple[str, ...] = ("審査",)
+    approve_labels: tuple[str, ...] = ("承認",)
+    created_date_labels: tuple[str, ...] = ("作成日",)
+
+    @property
+    def doc_names(self) -> tuple[str, ...]:
+        return self.history_docs + self.spec_docs + self.report_docs
+
+
+DOC_STAMP_KEYS = tuple(DocStampConfig.__dataclass_fields__)
+
+
 # 社内レビュー記録表で自社が押す欄: 行ごとの変更承認（承認者）・確認者（対応者）と、承認欄の R責任者（承認者）
 SLOT_CHANGE, SLOT_CONFIRM, SLOT_APPROVAL = "変更承認", "確認者", "R責任者"
 STAMP_SLOTS = (SLOT_CHANGE, SLOT_CONFIRM, SLOT_APPROVAL)
@@ -134,6 +164,7 @@ class Config:
     review_table: ReviewTableConfig = field(default_factory=ReviewTableConfig)
     verify_hash_on_report: bool = True  # report のたびに納品先・原本のハッシュを照合するか
     exchange: ExchangeConfig = field(default_factory=ExchangeConfig)
+    doc_stamp: DocStampConfig = field(default_factory=DocStampConfig)
 
     def process_by_rv_name(self, name: str) -> Process | None:
         return next((p for p in self.processes.values() if p.rv_name == name), None)
@@ -151,6 +182,7 @@ class Project:
     dest_dir: str = ""   # 納品先でのフォルダ（dest_root からの相対。空なら name）。複数の projects で同じでよい
     teams_dir: str = ""  # 顧客の Teams でのフォルダ（teams_root からの相対。空なら name）。例: "略称/アイテム名"
     own_teams_dir: str = ""  # 自社の Teams でのフォルダ（own_teams_root からの相対。空なら name）
+    stamp_documents: bool = False  # stamp でドキュメント本体（設計書・試験の仕様書・成績書）にも押すか（今の FM の案件だけ）
 
     @property
     def dest_prefix(self) -> list[str]:
@@ -331,6 +363,7 @@ def load_config(path: str | Path) -> Config:
         raise ConfigError("exchange.settle_minutes は0以上の整数で書いてください")
 
     stamp_image = _stamp_image(raw.get("stamp_image", {}))
+    doc_stamp = _doc_stamp(raw.get("doc_stamp", {}))
     slots = stamp.get("slots", list(STAMP_SLOTS))
     if not isinstance(slots, list) or not all(isinstance(x, str) for x in slots):
         raise ConfigError(f"stamp.slots は欄の名前のリストで書いてください（例: {list(STAMP_SLOTS)}）")
@@ -355,7 +388,27 @@ def load_config(path: str | Path) -> Config:
         review_table=ReviewTableConfig(**rt_kwargs),
         verify_hash_on_report=verify,
         exchange=ExchangeConfig(return_mode=return_mode, return_dir=return_dir.strip(), settle_minutes=settle),
+        doc_stamp=doc_stamp,
     )
+
+
+def _doc_stamp(d: dict) -> DocStampConfig:
+    if not isinstance(d, dict):
+        raise ConfigError("[doc_stamp] の書き方が正しくありません")
+    unknown = [k for k in d if k not in DOC_STAMP_KEYS]
+    if unknown:
+        raise ConfigError(f"[doc_stamp] に使えない項目があります: {unknown}")
+    kwargs = {}
+    for key, v in d.items():
+        if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+            raise ConfigError(f"doc_stamp.{key} は文字列のリストで書いてください")
+        kwargs[key] = tuple(v)
+    out = DocStampConfig(**kwargs)
+    for key in ("history_sheet_names", "history_date_labels", "history_stamp_labels", "spec_headings",
+                "report_headings", "create_labels", "approve_labels", "created_date_labels"):
+        if not getattr(out, key):
+            raise ConfigError(f"doc_stamp.{key} が空です")
+    return out
 
 
 def _stamp_image(d: dict) -> StampImageConfig:
@@ -472,8 +525,11 @@ def load_delivery(path: str | Path, cfg: Config | None = None) -> Delivery:
             raise ConfigError(f"{where}.name は、フォルダ名に使える1つの名前で書いてください（\\ / : * ? \" < > | は使えない）: {pname}")
         dirs = {key: _rel_dir(p.get(key, ""), f"{where}.{key}", quarter)
                 for key in ("dest_dir", "teams_dir", "own_teams_dir")}
+        stamp_docs = p.get("stamp_documents", False)
+        if not isinstance(stamp_docs, bool):
+            raise ConfigError(f"{where}.stamp_documents は true か false で書いてください")
         projects.append(Project(name=pname, root=resolve(_require(p, "root", where)), processes=procs,
-                                allow_multiple=tuple(multi), **dirs))
+                                allow_multiple=tuple(multi), stamp_documents=stamp_docs, **dirs))
     if not projects:
         raise ConfigError("delivery.toml に [[projects]] が1つもありません")
     return Delivery(path=path, name=name, work_dir=work_dir, projects=tuple(projects), dest_root=dest_root,

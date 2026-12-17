@@ -227,6 +227,7 @@ def cmd_inspect(args) -> int:
         print(f"処置: {'完了' if res.action_done else '未完了'}"
               f"（指摘 {len(res.findings)} 件、完了 {sum(1 for x in res.findings if x.done)} 件"
               f"（うち完了日なしで完了 {sum(1 for x in res.findings if x.closed_without_date)} 件））")
+    _print_doc_forms(path, cfg)
     try:
         drawings = list_drawings(path)
     except Exception as e:  # 描画の解析に失敗しても、ほかの結果は表示する
@@ -236,6 +237,38 @@ def cmd_inspect(args) -> int:
     for d in drawings:
         print(f"  シート「{d.sheet}」 {d.kind} 「{d.name}」 {d.cells()}（{d.anchor}）")
     return 0
+
+
+def _print_doc_forms(path: Path, cfg) -> None:
+    """ドキュメント本体の捺印欄（設計書の変更履歴・試験の表紙）が見つかれば、探した結果を出す。"""
+    from .doc_forms import read_cover, read_history
+
+    ds = cfg.doc_stamp
+    hist, cover = read_history(path, ds), read_cover(path, ds)
+    if hist.readable and hist.sheet and (hist.versions or not cover.sides):  # 試験の変更履歴には版の表がない
+        print(f"変更履歴（設計書）: シート「{hist.sheet}」、版 {len(hist.versions)} つ")
+        for i, v in enumerate(hist.versions, start=1):
+            box = f"{v.stamp.role} {range_label(v.stamp.label)} → 枠 {range_label(v.stamp.box)}" if v.stamp else "枠なし"
+            mark = "  ← 押す版" if v is hist.target else ""
+            when = v.date.isoformat() if v.date else (f"日付として読めない「{v.raw}」" if v.raw else "日付なし")
+            print(f"  {i} 番目: 日付 {range_label(v.label)}（{when}） {box}"
+                  f"{'（' + v.problem + '）' if v.problem else ''}{mark}")
+        for why, what in ((hist.manual, "手で押す"), (hist.waiting, "まだ押せない")):
+            if why:
+                print(f"  {what}: {why}")
+    if cover.readable and (cover.sides or cover.sheet or "見出しが見つからない" not in cover.manual):
+        print(f"表紙（試験の仕様書・成績書）: シート「{cover.sheet}」")
+        for side in cover.sides.values():
+            print(f"  {side.side}: 見出し {range_label(side.heading)}")
+            for role, fr in side.frames.items():
+                state = "斜線あり" if fr.diagonal else ("文字あり「" + fr.text + "」" if fr.text else "空")
+                print(f"    {role}: ラベル {range_label(fr.label)} → 枠 {range_label(fr.box)}（{state}）")
+        if cover.date_label:
+            when = cover.date.isoformat() if cover.date else f"日付として読めない「{cover.date_raw}」"
+            print(f"  作成日: ラベル {range_label(cover.date_label)}（{when}）")
+        for why, what in ((cover.manual, "手で押す"), (cover.waiting, "まだ押せない")):
+            if why:
+                print(f"  {what}: {why}")
 
 
 def _slot_text(s) -> str:
