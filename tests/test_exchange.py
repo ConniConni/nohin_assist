@@ -191,6 +191,45 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("teams_root", out)
 
+    # ---- 取り込み後に Teams が更新（T-3）
+    def pulled_doc(self):
+        """ドキュメントを送り、取引先が押して返したものを取り込む。"""
+        self.send_doc()
+        self.p(DOC_TEAMS).write_bytes(self.p(DOC_TEAMS).read_bytes() + b"stamped")
+        age(self.p(DOC_TEAMS))
+        code, out = self.pull("overwrite")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.rec(DOC).st_partner, "済")
+
+    def warnings(self, category):
+        ws = load_workbook(self.mpath)["警告"]
+        return [str(row[3]) for row in ws.iter_rows(min_row=2, values_only=True) if row[2] == category]
+
+    def test_teams_unchanged_after_pull_no_warning(self):
+        self.pulled_doc()
+        run("report", "-d", self.dfile)
+        self.assertEqual(self.warnings("取り込み後に Teams が更新"), [])
+
+    def test_teams_changed_after_pull_warns_then_redo_pull_takes_it_in(self):
+        self.pulled_doc()
+        # 修正依頼を受けて客先 Teams のファイルを直し、押し直してもらった
+        self.p(DOC_TEAMS).write_bytes(self.p(DOC_TEAMS).read_bytes() + b" fixed and stamped again")
+        age(self.p(DOC_TEAMS))
+        code, out = self.pull("list")
+        self.assertIn("取引先捺印が済", out)   # 済の行は pull が見ないので、警告で知らせる
+        run("report", "-d", self.dfile)
+        warn = self.warnings("取り込み後に Teams が更新")
+        self.assertEqual(len(warn), 1, warn)
+        self.assertIn("「取り込みから」を選んで pull-overwrite", warn[0])
+        self.edit(DOC, やり直し="取り込みから")
+        code, out = self.pull("overwrite")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.p(DOC_SRC).read_bytes(), self.p(DOC_TEAMS).read_bytes())
+        r = self.rec(DOC)
+        self.assertEqual((r.st_send, r.st_partner), ("済", "済"))
+        run("report", "-d", self.dfile)
+        self.assertEqual(self.warnings("取り込み後に Teams が更新"), [])
+
     # ---- pull
     def test_pull_waits_until_returned(self):
         self.send_doc()

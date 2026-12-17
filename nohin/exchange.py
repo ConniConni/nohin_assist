@@ -27,12 +27,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from .config import RETURN_DIR, SLOT_APPROVAL, ConfigError, Delivery
+from .config import SLOT_APPROVAL, ConfigError, Delivery
 from .deliver import MAX_LIST, Output, _no, _print_stats
 from .fileops import (CopyError, backup_file, copy_verified, is_editing, missing_folder_note, reset_stats, sha256_of,
                       teams_parts)
 from .manifest import ensure_not_open, read_manifest, save_manifest
 from .redo import apply_redo
+from .teams_check import returned_path
 from .model import (KIND_RV, LEVEL_ERROR, STATUS_HEADERS, ST_DONE, ST_NA, ST_NG, ST_TODO, TARGET_AUTO, TARGET_CHECK,
                     TARGET_EXCLUDE, TARGET_MANUAL, Issue, Record)
 from .refresh import refresh
@@ -333,13 +334,6 @@ def run_send(cfg, delivery: Delivery, mode: str) -> int:
 
 # ---------------------------------------------------------------- pull
 
-def returned_path(cfg, delivery: Delivery, parts: list[str]) -> Path:
-    """取引先が返してくるファイルの場所（[exchange] return_mode による）。"""
-    if cfg.exchange.return_mode == RETURN_DIR:
-        return delivery.teams_root.joinpath(*parts[:-1], cfg.exchange.return_dir, parts[-1])
-    return delivery.teams_root.joinpath(*parts)
-
-
 def _src_changed(rec: Record, src: Path) -> bool:
     """送付したときから原本が変わったか（送付時のサイズ・更新日時と比べる）。"""
     return str(src.stat().st_size) != rec.send_size.strip() or _mtime_text(src) != rec.send_mtime.strip()
@@ -543,6 +537,9 @@ def run_pull(cfg, delivery: Delivery, mode: str, allow_changed_src: bool = False
             failed.append(f"{_no(rec)} {rec.filename}: {type(e).__name__}: {e}")
             continue
         rec.pull_at = now
+        # 取り込んだ版を、次に「送付後に元ファイルが変わっている」を見るときの基準にする
+        # （取り込んだあとで Teams で直してもらい、「やり直し」で取り込みからやり直すときに止まらないように）
+        rec.send_size, rec.send_mtime = str(src.stat().st_size), _mtime_text(src)
         rec.st_partner, why = partner_stamp_state(rec, cfg)
         if why:
             unconfirmed.append(f"{_no(rec)} {rec.filename}: {why}")
