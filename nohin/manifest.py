@@ -19,8 +19,8 @@ from openpyxl.styles.cell_style import StyleArray
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
-from .model import (ATTR_TO_HEADER, COLUMNS, HEADER_TO_ATTR, LEVEL_ERROR, LEVEL_WARN, PLANNED_PREFIX, STATUS_KEYS,
-                    STATUSES, TARGETS, Issue, Record)
+from .model import (ATTR_TO_HEADER, COLUMNS, HEADER_TO_ATTR, LEVEL_ERROR, LEVEL_WARN, PLANNED_PREFIX, REDO_CHOICES,
+                    STATUS_KEYS, STATUSES, TARGETS, Issue, Record)
 
 SHEET_MAIN = "管理表"
 SHEET_SUMMARY = "サマリー"
@@ -196,6 +196,7 @@ def _new_workbook() -> Workbook:
     dv_target.add(f"{col_of('target')}2:{col_of('target')}{VALIDATION_ROWS}")
     st_range = f"{col_of(STATUS_KEYS[0])}2:{col_of(STATUS_KEYS[-1])}{VALIDATION_ROWS}"
     dv_status.add(st_range)
+    _add_redo_validation(ws, [a for a, *_ in COLUMNS].index("redo") + 1)
 
     cf = ws.conditional_formatting
     cf.add(st_range, CellIsRule(operator="equal", formula=['"済"'], fill=CF_FILL_DONE))
@@ -228,11 +229,13 @@ def save_manifest(path: Path, records: list[Record], issues: list[Issue], summar
     _fix_cf_fills(ws)
     hm = _header_map(ws)
     _ensure_manual_fill(ws, hm)
-    for attr, header, *_ in COLUMNS:  # 人が消した列は末尾に足し直す
+    for attr, header, *_ in COLUMNS:  # 人が消した列（前の版の管理表になかった列）は末尾に足す
         if header not in hm:
             col = ws.max_column + 1
             ws.cell(1, col, header).font = FONT_BOLD
             hm[header] = col
+            if attr == "redo":
+                _add_redo_validation(ws, col)
 
     id_col = hm["ID"]
     row_of = {}
@@ -311,6 +314,14 @@ def _reorder_rows(ws, records: list[Record], row_of: dict[str, int], used: int) 
         ws.row_dimensions[i].height = None
     for i, rec in enumerate(records, start=2):
         rec.sheet_row = i
+
+
+def _add_redo_validation(ws, col: int) -> None:
+    """「やり直し」列の入力規則（選んだ段階から後ろのステータスを未に戻す。nohin/redo.py）。"""
+    dv = DataValidation(type="list", formula1='"' + ",".join(REDO_CHOICES) + '"', allow_blank=True)
+    ws.add_data_validation(dv)
+    letter = get_column_letter(col)
+    dv.add(f"{letter}2:{letter}{VALIDATION_ROWS}")
 
 
 def _fix_cf_fills(ws) -> None:

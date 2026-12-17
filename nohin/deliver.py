@@ -25,6 +25,7 @@ from .config import ConfigError, Delivery
 from .fileops import (STATS, CopyError, backup_file, copy_verified, dest_parts, dest_path, is_editing,
                       missing_folder_note, norm_key, own_teams_parts, reset_stats, sha256_of, suggest_dest_rel)
 from .manifest import ensure_not_open, read_manifest, save_manifest
+from .redo import apply_redo
 from .model import (LEVEL_ERROR, STATUS_HEADERS, STATUS_KEYS, ST_DONE, ST_NA, ST_NG, ST_TODO, TARGET_AUTO,
                     TARGET_CHECK, TARGET_EXCLUDE, TARGET_MANUAL, Issue, Record)
 from .refresh import refresh
@@ -310,6 +311,8 @@ def run_deliver(cfg, delivery: Delivery, mode: str) -> int:
     out = Output()
     path = delivery.manifest_path
     records, confirmed = read_manifest(path)
+    for line in apply_redo(path, records, delivery.work_dir, save=mode != "list"):
+        out(line)
     now = _now()
     _, issues = refresh(records, cfg, delivery, [], confirmed, now)
     items = classify_rows(records, cfg, delivery, issues)

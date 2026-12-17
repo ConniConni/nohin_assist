@@ -27,6 +27,13 @@ STATUSES = (ST_TODO, ST_DONE, ST_NG, ST_NA)
 # 工程ステータス列（この順に進む）
 STATUS_KEYS = ("st_share", "st_self", "st_send", "st_partner", "st_copy")
 
+# 「やり直し」列で選べる値（選んだ段階から後ろのステータスを未に戻す。nohin/redo.py）
+REDO_SELF = "自社捺印から"
+REDO_SEND = "送付から"
+REDO_PULL = "取り込みから"
+REDO_COPY = "納品コピーから"
+REDO_CHOICES = (REDO_SELF, REDO_SEND, REDO_PULL, REDO_COPY)
+
 # まだファイルがない行（未着）の ID の頭。collect が作る行と、管理表に手で足した行（ID が空の行）に付ける
 PLANNED_PREFIX = "予定:"
 
@@ -55,6 +62,7 @@ class Record:
     st_send: str = ST_NA
     st_partner: str = ST_NA
     st_copy: str = ST_TODO
+    redo: str = ""             # やり直し（選んだ段階から後ろのステータスを未に戻す。戻したら空にする）
     rv_state: str = ""         # 記録表の状況
     rv_progress: str = ""      # 指摘の進捗
     rv_approval_date: str = "" # 承認印の日付（社内: 最新の処置日）
@@ -114,6 +122,7 @@ COLUMNS: list[tuple[str, str, int, bool]] = [
     ("st_send", "取引先送付", 10, False),
     ("st_partner", "取引先捺印", 10, False),
     ("st_copy", "納品コピー", 10, False),
+    ("redo", "やり直し", 12, False),
     ("rv_state", "記録表の状況", 12, False),
     ("rv_progress", "指摘の進捗", 26, False),
     ("rv_approval_date", "承認印の日付", 12, False),

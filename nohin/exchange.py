@@ -32,6 +32,7 @@ from .deliver import MAX_LIST, Output, _no, _print_stats
 from .fileops import (CopyError, backup_file, copy_verified, is_editing, missing_folder_note, reset_stats, sha256_of,
                       teams_parts)
 from .manifest import ensure_not_open, read_manifest, save_manifest
+from .redo import apply_redo
 from .model import (KIND_RV, LEVEL_ERROR, STATUS_HEADERS, ST_DONE, ST_NA, ST_NG, ST_TODO, TARGET_AUTO, TARGET_CHECK,
                     TARGET_EXCLUDE, TARGET_MANUAL, Issue, Record)
 from .refresh import refresh
@@ -262,6 +263,8 @@ def run_send(cfg, delivery: Delivery, mode: str) -> int:
     out = Output()
     path = delivery.manifest_path
     records, confirmed = read_manifest(path)
+    for line in apply_redo(path, records, delivery.work_dir, save=mode != "list"):
+        out(line)
     now = _now()
     _, issues = refresh(records, cfg, delivery, [], confirmed, now)
     items = classify_send(records, delivery, issues)
@@ -500,6 +503,8 @@ def run_pull(cfg, delivery: Delivery, mode: str, allow_changed_src: bool = False
     out = Output()
     path = delivery.manifest_path
     records, confirmed = read_manifest(path)
+    for line in apply_redo(path, records, delivery.work_dir, save=mode != "list"):
+        out(line)
     now = _now()
     _, issues = refresh(records, cfg, delivery, [], confirmed, now)
     items = classify_pull(records, cfg, delivery, issues, allow_changed_src=allow_changed_src,

@@ -26,6 +26,7 @@ from .config import SLOT_APPROVAL, SLOT_CHANGE, SLOT_CONFIRM, Delivery
 from .deliver import MAX_LIST, Output, _no, _print_stats
 from .fileops import CopyError, backup_file, copy_verified, is_editing, reset_stats
 from .manifest import ensure_not_open, read_manifest, save_manifest
+from .redo import apply_redo
 from .model import (KIND_RV, LEVEL_ERROR, ST_DONE, ST_NA, ST_NG, TARGET_AUTO, TARGET_CHECK, TARGET_EXCLUDE,
                     TARGET_MANUAL, Record)
 from .refresh import refresh
@@ -348,6 +349,8 @@ def run_stamp(cfg, delivery: Delivery, mode: str) -> int:
     out = Output()
     path = delivery.manifest_path
     records, confirmed = read_manifest(path)
+    for line in apply_redo(path, records, delivery.work_dir, save=mode != "list"):
+        out(line)
     now = _now()
     _, issues = refresh(records, cfg, delivery, [], confirmed, now)
     blocked = {rid for i in issues if i.level == LEVEL_ERROR and i.category == "元ファイルなし" for rid in i.row_ids}

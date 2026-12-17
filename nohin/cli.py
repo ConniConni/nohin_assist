@@ -31,6 +31,7 @@ from .deliver import MODES, run_deliver, run_restore
 from .exchange import PULL_MODES, SEND_MODES, run_pull, run_send
 from .fileops import STATS, reset_stats
 from .manifest import ManifestError, backup_manifest, ensure_not_open, read_manifest, save_manifest
+from .redo import apply_redo
 from .model import KIND_DOC, LEVEL_INFO, Issue, Record, sort_key
 from .refresh import refresh as _refresh
 from .review_table import ROW_NO_FINDING_MARK, list_drawings, range_label, read_review_table
@@ -82,6 +83,8 @@ def cmd_collect(args) -> int:
     confirmed: dict[str, str] = {}
     if path.exists() and not args.new:
         existing, confirmed = read_manifest(path)
+        for line in apply_redo(path, existing, delivery.work_dir):
+            print(line)
         known = {r.id for r in existing}
         found = [r for r in scanned_records if r.id not in known]
         bound, added = planned.bind(existing, found)
@@ -142,6 +145,8 @@ def cmd_report(args) -> int:
     cfg, delivery = _load(args)
     path = delivery.manifest_path
     records, confirmed = read_manifest(path)
+    for line in apply_redo(path, records, delivery.work_dir):
+        print(line)
     now = datetime.now().strftime("%Y-%m-%d %H:%M")
     summary, issues = _refresh(records, cfg, delivery, [], confirmed, now)
     save_manifest(path, records, issues, summary.rows, confirmed, request=summary.request)
