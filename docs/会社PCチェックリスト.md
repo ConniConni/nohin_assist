@@ -25,7 +25,7 @@ v0.8.0 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
 - [ ] `py --version` → `Python 3.11.x` 以上
 - [ ] `py -m pip install -r requirements.txt` → `Successfully installed …`（または `Requirement already satisfied`）。**Pillow** が入る
   - 【記録】 Pillow を入れられたか（社内の制限で入らなかった場合はその旨）: ______
-- [ ] `py -m unittest discover -s tests -t .` → `Ran 258 tests` と `OK`（10分ほどかかる）
+- [ ] `py -m unittest discover -s tests -t .` → `Ran 268 tests` と `OK`（10分ほどかかる）
   - 【記録】 かかった時間: ______
 
 ### 0-2. 前の版の設定を引き継ぐ場合（v0.1.x の `config.toml` がある場合だけ）
@@ -133,6 +133,13 @@ v0.8.0 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
   - [ ] 2枚目のシートを開いて保存したファイルが、1枚目のシートで開く
   - [ ] 別のフォルダにある同じ名前のファイルも、読み取り専用のファイルも整っている
   - [ ] もう一度 `bin\deliver-check.bat` → 止まらず、VBA も呼ばれない
+- バックアップの削除（cleanup。v0.8.0 の次の版から。**試し用の納品で**。消すと元に戻せない）
+  - [ ] 判定が「未完了」のとき `bin\cleanup-delete.bat` → `1件も消しません` と理由が出て、y/N を聞かずに終わる
+  - [ ] 「判定: 完了」にして `bin\cleanup.bat` → 消えるフォルダ・件数・サイズの一覧。何も変わらない
+  - [ ] `bin\cleanup-delete.bat` → `n` → 何も消えない
+  - [ ] `_backup` の中の Excel を1つ開いたまま `bin\cleanup-delete.bat` → `y` → そのフォルダだけ `消せなかったフォルダ` に出る。閉じてもう一度 → 消える
+  - [ ] 読み取り専用のファイルが入ったバックアップも消える
+  - [ ] 管理表・`_log`・作業元・納品先は残り、サマリーの「バックアップ（_backup）」が 0 件になる
 - [ ] 共有フォルダを納品先にして `bin\deliver-check.bat` と `bin\report.bat`
   - 【記録】 `処理時間: … 秒（… 件・合計 … MB）` の表示: ______
 
