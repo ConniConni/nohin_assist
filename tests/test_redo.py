@@ -52,7 +52,8 @@ class ResetRowTest(unittest.TestCase):
     def test_clears_records_of_reset_steps(self):
         r = done_row()
         reset_row(r, "送付から")
-        self.assertEqual((r.send_at, r.send_size, r.send_mtime, r.pull_at, r.copy_at, r.copy_hash), ("",) * 6)
+        self.assertEqual((r.send_at, r.send_size, r.send_mtime, r.pull_at, r.copy_at), ("",) * 5)
+        self.assertEqual(r.copy_hash, "h")  # VBA で整えた納品先を見分けるために残す
         self.assertEqual(r.self_at, "t")   # 自社捺印は戻していない
         r = done_row()
         reset_row(r, "取り込みから")
