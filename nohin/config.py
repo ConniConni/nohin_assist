@@ -163,6 +163,7 @@ class Config:
     stamp_image: StampImageConfig = field(default_factory=StampImageConfig)
     review_table: ReviewTableConfig = field(default_factory=ReviewTableConfig)
     verify_hash_on_report: bool = True  # report のたびに納品先・原本のハッシュを照合するか
+    excel_view_script: Path | None = None  # deliver で納品先の Excel の表示（倍率・A1）を整える VBA（.vbs）
     exchange: ExchangeConfig = field(default_factory=ExchangeConfig)
     doc_stamp: DocStampConfig = field(default_factory=DocStampConfig)
 
@@ -350,6 +351,11 @@ def load_config(path: str | Path) -> Config:
     verify = raw.get("deliver", {}).get("verify_hash_on_report", True)
     if not isinstance(verify, bool):
         raise ConfigError("deliver.verify_hash_on_report は true か false で書いてください")
+    view_script = raw.get("deliver", {}).get("excel_view_script")
+    if view_script is not None:
+        if not isinstance(view_script, str) or not view_script.strip():
+            raise ConfigError("deliver.excel_view_script は VBA（.vbs）のパスを '...' で書いてください")
+        view_script = (path.parent / view_script.strip()).resolve()
 
     ex = raw.get("exchange", {})
     return_mode = ex.get("return_mode", RETURN_SAME_NAME)
@@ -387,6 +393,7 @@ def load_config(path: str | Path) -> Config:
         stamp_image=stamp_image,
         review_table=ReviewTableConfig(**rt_kwargs),
         verify_hash_on_report=verify,
+        excel_view_script=view_script,
         exchange=ExchangeConfig(return_mode=return_mode, return_dir=return_dir.strip(), settle_minutes=settle),
         doc_stamp=doc_stamp,
     )

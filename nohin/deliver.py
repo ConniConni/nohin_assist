@@ -11,6 +11,15 @@ delivery.toml に own_teams_root（自社の Teams）があれば、納品先と
 - 内容の違う同名ファイルの扱い（check で止める・overwrite で退避して上書き）は納品先と同じ。
 - 納品先と自社の Teams の両方に置けたら「納品コピー」を済にする。
 - restore が戻すのは納品先だけ（自社の Teams は戻さない）。
+
+config.toml に deliver.excel_view_script（社内の VBA）があれば、納品先に置いた Excel の表示
+（倍率 100%・A1）を整える（excel_view.py）。
+- コピーし終えてから、整っていない Excel だけを VBA に1回で渡す。整ったかは xlsx の中を読んで確かめ、
+  整っていないように見えれば注意を出す（VBA を呼べなかったときだけ NG）。
+- 自社の Teams には、整えたあとの納品先のファイルを置く。
+- 整えた納品先は原本と中身が違うので、整えたあとのハッシュを「納品先ハッシュ」に残す。
+  「ハッシュ」は原本のハッシュのまま（納品後に原本が変わったかを見るため）。次の deliver では、
+  原本が「ハッシュ」と同じで、納品先が「納品先ハッシュ」と同じなら「同じ内容」とみなす。
 """
 
 from __future__ import annotations
@@ -22,6 +31,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .config import ConfigError, Delivery
+from .excel_view import ViewScriptError, check_runnable, is_excel, needs_fix, run_script, view_problems
 from .fileops import (STATS, CopyError, backup_file, copy_verified, dest_parts, dest_path, is_editing,
                       missing_folder_note, norm_key, own_teams_parts, reset_stats, sha256_of, suggest_dest_rel)
 from .manifest import ensure_not_open, read_manifest, save_manifest
@@ -61,7 +71,7 @@ class Item:
     state: str = ""           # NEW / SAME / DIFF（コピー対象・手で配置）
     dest: Path | None = None
     note: str = ""            # 理由・候補など
-    hash: str = ""            # SAME のときの納品先のハッシュ
+    hash: str = ""            # SAME のときの原本のハッシュ
     own: Path | None = None   # 自社の Teams に置くファイル（own_teams_root がなければ None）
     own_parts: list[str] | None = None
     own_state: str = ""       # NEW / SAME / DIFF（自社の Teams）
@@ -108,11 +118,18 @@ def _no(rec: Record) -> str:
 
 # ---------------------------------------------------------------- 分類
 
-def _dest_state(src: Path, dest: Path) -> tuple[str, str]:
+def _dest_state(src: Path, dest: Path, rec: Record) -> tuple[str, str]:
+    """(NEW / SAME / DIFF, SAME のときの原本のハッシュ)。
+
+    VBA で表示を整えた納品先は原本と中身が違う。原本が納品コピーしたとき（ハッシュ）のままで、
+    納品先が整えたあと（納品先ハッシュ）のままなら、同じ内容とみなす。
+    """
     if not dest.is_file():
         return NEW, ""
-    h = sha256_of(dest)
-    return (SAME if h == sha256_of(src) else DIFF), h
+    h, hs = sha256_of(dest), sha256_of(src)
+    if h == hs or (rec.dest_hash and h == rec.dest_hash and hs == rec.copy_hash):
+        return SAME, hs
+    return DIFF, ""
 
 
 def _changed_after_copy(r: Record, src: Path) -> bool:
@@ -169,7 +186,7 @@ def classify_rows(records: list[Record], cfg, delivery: Delivery, issues: list[I
                 it.state = "なし"
             elif src is not None and src.is_file():
                 try:
-                    it.state = _dest_state(src, dest)[0]
+                    it.state = _dest_state(src, dest, r)[0]
                 except OSError as e:
                     it.state, it.note = "読めない", type(e).__name__
             else:
@@ -196,9 +213,9 @@ def classify_rows(records: list[Record], cfg, delivery: Delivery, issues: list[I
             items.append(it)
             continue
         try:
-            it.state, it.hash = _dest_state(src, dest)
+            it.state, it.hash = _dest_state(src, dest, r)
             if it.own is not None:
-                it.own_state = _dest_state(src, it.own)[0]
+                it.own_state = _dest_state(src, it.own, r)[0]
         except OSError as e:
             items.append(Item(r, CAT_BLOCKED, dest=dest, note=f"読めない（{type(e).__name__}: {e}）"))
             continue
@@ -300,13 +317,18 @@ def _print_stats(out: Output, started: float) -> None:
 
 # ---------------------------------------------------------------- deliver
 
-def _mark_done(rec: Record, h: str, now: str) -> None:
-    rec.st_copy, rec.copy_at, rec.copy_hash = ST_DONE, now, h
+def _mark_done(rec: Record, h: str, dest_h: str, now: str) -> None:
+    rec.st_copy, rec.copy_at, rec.copy_hash, rec.dest_hash = ST_DONE, now, h, dest_h
 
 
-def _place_own(it: Item, src: Path, backup_root: Path) -> None:
-    """自社の Teams に置く。既存のフォルダにだけ置き、内容の違うファイルは退避してから上書きする。"""
+def _place_own(it: Item, src: Path, backup_root: Path, recheck: bool = False) -> None:
+    """自社の Teams に置く。既存のフォルダにだけ置き、内容の違うファイルは退避してから上書きする。
+
+    recheck なら、置くファイル（VBA で整え直した納品先）と比べ直してから置く。
+    """
     rec, own = it.rec, it.own
+    if recheck:
+        it.own_state = NEW if not own.is_file() else (SAME if sha256_of(own) == sha256_of(src) else DIFF)
     if it.own_state == DIFF:
         if is_editing(own):
             raise CopyError("自社 Teams のファイルが Excel で開かれています（納品先はコピー済み）")
@@ -318,6 +340,65 @@ def _place_own(it: Item, src: Path, backup_root: Path) -> None:
             raise CopyError(f"自社 Teams に置けません（納品先はコピー済み）: {e}") from e
     if not rec.own_teams_rel.strip():
         rec.own_teams_rel = "/".join(it.own_parts)
+
+
+def _wants_view_fix(it: Item, path: Path) -> bool:
+    """VBA に渡すか。path はコピーする行なら原本（list のとき）か納品先、同じ内容の行なら納品先。
+
+    コピーし直す行（新規・内容が違う）は、整っていないか中を読めない形式（xls）なら渡す。
+    同じ内容の行は、まだ VBA を通していない（納品先ハッシュが空）xlsx・xlsm で、整っていないときだけ渡す
+    （xls や、VBA のあとも整わなかったファイルを、deliver のたびに渡さないため）。
+    """
+    if not is_excel(path):
+        return False
+    try:
+        if it.state != SAME:
+            return needs_fix(path)
+        return not it.rec.dest_hash and bool(view_problems(path))
+    except OSError:
+        return it.state != SAME
+
+
+def _print_view_plan(items: list[Item], out: Output) -> None:
+    """VBA に渡す見込みの件数を出す（コピーできる行だけ）。"""
+    n = sum(1 for it in items if it.cat == CAT_COPY
+            and _wants_view_fix(it, it.dest if it.state == SAME else Path(it.rec.src)))
+    out(f"Excel の表示（倍率 100%・A1）を VBA で整える見込み: {n} 件")
+
+
+def _fix_views(script: Path, placed: list[tuple[Item, str]], out: Output
+               ) -> tuple[list[tuple[Item, str]], set[str], list[str], list[str]]:
+    """納品先の Excel のうち整っていないものを VBA で整える。
+
+    戻り値: (このあと自社 Teams に置き・記録する行, VBA に渡した行の ID, 失敗の一覧, 注意の一覧)。
+    VBA を呼べなかったときだけ、渡した行を NG にする。VBA のあとも整っていないように見える行は、
+    注意を出して進める（NG にすると、整え直した納品先が原本と違うため、次の check が毎回止まる）。
+    """
+    todo = [(it, h) for it, h in placed if _wants_view_fix(it, it.dest)]
+    if not todo:
+        out("Excel の表示（倍率 100%・A1）: 整える必要のあるファイルはありませんでした")
+        return placed, set(), [], []
+    out(f"Excel の表示（倍率 100%・A1）を VBA で整えます: {len(todo)} 件（VBA のメッセージを閉じるまで待ちます）")
+    try:
+        result = run_script(script, [it.dest for it, _ in todo])
+    except ViewScriptError as e:
+        ids = {it.rec.id for it, _ in todo}
+        for it, _ in todo:
+            it.rec.st_copy = ST_NG
+        return ([(it, h) for it, h in placed if it.rec.id not in ids], set(),
+                [f"{_no(it.rec)} {it.rec.dest_rel}: 表示を整えられません: {e}" for it, _ in todo], [])
+    warns: list[str] = []
+    if any(result.exit_codes):
+        warns.append(f"VBA の終了コードが 0 ではありません: {result.exit_codes}")
+    for it, _ in todo:
+        try:
+            problems = view_problems(it.dest)
+        except OSError as e:
+            problems = [f"読めない（{type(e).__name__}）"]
+        if problems:
+            warns.append(f"{_no(it.rec)} {it.rec.dest_rel}: VBA のあとも表示が整っていないように見えます（"
+                         + "、".join(problems[:3]) + ("…" if len(problems) > 3 else "") + "）")
+    return placed, {it.rec.id for it, _ in todo}, [], warns
 
 
 def run_deliver(cfg, delivery: Delivery, mode: str) -> int:
@@ -342,6 +423,11 @@ def run_deliver(cfg, delivery: Delivery, mode: str) -> int:
     print_plan(items, out)
     out()
 
+    script = cfg.excel_view_script
+    if script is not None:
+        _print_view_plan(items, out)
+        out()
+
     if mode == "list":
         out("※ list なので何も変更していません。コピーするときは check か overwrite で実行してください。")
         _print_stats(out, started)
@@ -358,6 +444,11 @@ def run_deliver(cfg, delivery: Delivery, mode: str) -> int:
         return 1
 
     ensure_not_open(path)  # 結果を記録できないのにコピーだけ進まないよう、先に確かめる
+    if script is not None:
+        try:
+            check_runnable(script)
+        except ViewScriptError as e:
+            raise ConfigError(str(e)) from e
     backup_root = delivery.work_dir / "_backup" / f"{ts}_{BACKUP_LABEL}"
     backup_root.mkdir(parents=True, exist_ok=True)
     shutil.copy2(path, backup_root / path.name)
@@ -366,6 +457,9 @@ def run_deliver(cfg, delivery: Delivery, mode: str) -> int:
     own_done = {NEW: 0, SAME: 0, DIFF: 0}
     failed: list[str] = []
     skipped: list[str] = []
+
+    # 1. 納品先にコピーする（自社の Teams と管理表の記録は、表示を整えてから）
+    placed: list[tuple[Item, str]] = []  # (行, 原本のハッシュ)
     for it in targets:
         rec, dest = it.rec, it.dest
         src = Path(rec.src)
@@ -381,12 +475,33 @@ def run_deliver(cfg, delivery: Delivery, mode: str) -> int:
                 saved = backup_file(dest, backup_root, dest_parts(rec, delivery))
                 rec.backup = str(saved)
                 h = copy_verified(src, dest)
+            placed.append((it, h))
+        except (OSError, CopyError) as e:
+            rec.st_copy = ST_NG
+            failed.append(f"{_no(rec)} {rec.dest_rel}: {type(e).__name__}: {e}")
+
+    # 2. 納品先の Excel の表示を整える（VBA）
+    fixed: set[str] = set()
+    view_warns: list[str] = []
+    if script is not None:
+        placed, fixed, view_failed, view_warns = _fix_views(script, placed, out)
+        failed += view_failed
+
+    # 3. 自社の Teams に置き、管理表に記録する
+    for it, h in placed:
+        rec, dest = it.rec, it.dest
+        src = Path(rec.src)
+        try:
+            # 整えた行と、前に整えた納品先が「同じ内容」の行は、納品先のハッシュを残す（原本と同じなら空）
+            dest_h = sha256_of(dest) if rec.id in fixed or (it.state == SAME and rec.dest_hash) else ""
+            if dest_h == h:
+                dest_h = ""
             if it.own is not None:
-                _place_own(it, src, backup_root)
+                _place_own(it, dest if script is not None else src, backup_root, recheck=rec.id in fixed)
                 own_done[it.own_state] += 1
-            unchanged = it.state == SAME and it.own_state in ("", SAME)
-            if not (unchanged and rec.st_copy == ST_DONE and rec.copy_hash == h):
-                _mark_done(rec, h, now)
+            unchanged = it.state == SAME and it.own_state in ("", SAME) and rec.id not in fixed
+            if not (unchanged and rec.st_copy == ST_DONE and rec.copy_hash == h and rec.dest_hash == dest_h):
+                _mark_done(rec, h, dest_h, now)
             done[it.state] += 1
         except (OSError, CopyError) as e:
             rec.st_copy = ST_NG
@@ -404,6 +519,11 @@ def run_deliver(cfg, delivery: Delivery, mode: str) -> int:
     no_folder = sum(1 for i in items if i.cat == CAT_NO_OWN_FOLDER)
     if no_folder:
         out(f"警告: 自社 Teams に置き場所のフォルダがないため、コピーしなかった行が {no_folder} 件あります（一覧の「{CAT_NO_OWN_FOLDER}」）")
+    if view_warns:
+        out(f"注意: Excel の表示（倍率 100%・A1）: {len(view_warns)} 件（納品先を開いて確かめてください。"
+            "「納品コピー」は済にしています）")
+        for w in view_warns:
+            out(f"  {w}")
     for s in skipped:
         out(f"  飛ばした: {s}")
     if failed:
@@ -479,7 +599,7 @@ def run_restore(cfg, delivery: Delivery, nos: list[int]) -> int:
         try:
             kept = backup_file(dest, keep_root, parts) if dest.is_file() else None
             copy_verified(backup, dest)
-            rec.st_copy, rec.copy_at, rec.copy_hash = ST_TODO, "", ""
+            rec.st_copy, rec.copy_at, rec.copy_hash, rec.dest_hash = ST_TODO, "", "", ""
             rec.backup = str(kept) if kept else ""
             restored += 1
             out(f"  {_no(rec)} 戻しました: {rec.dest_rel}")

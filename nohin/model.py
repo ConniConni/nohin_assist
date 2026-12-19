@@ -87,7 +87,8 @@ class Record:
     send_mtime: str = ""
     pull_at: str = ""
     copy_at: str = ""
-    copy_hash: str = ""
+    copy_hash: str = ""        # 納品コピーしたときの原本のハッシュ
+    dest_hash: str = ""        # VBA で表示を整えたあとの納品先のハッシュ（整えなかった行は空。納品先は原本と同じ）
     backup: str = ""
     added_at: str = ""
     rv_sheet: str = ""
@@ -147,6 +148,7 @@ COLUMNS: list[tuple[str, str, int, bool]] = [
     ("pull_at", "引き戻し日時", 16, True),
     ("copy_at", "納品コピー日時", 16, True),
     ("copy_hash", "ハッシュ", 20, True),
+    ("dest_hash", "納品先ハッシュ", 20, True),
     ("backup", "バックアップ先", 40, True),
     ("added_at", "追加日時", 16, True),
     ("rv_sheet", "記録表シート", 14, True),

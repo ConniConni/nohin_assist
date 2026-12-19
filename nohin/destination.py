@@ -75,7 +75,8 @@ def _check_row(r: Record, delivery: Delivery, verify: bool) -> list[Issue]:
     try:
         if r.target == TARGET_AUTO and r.copy_hash:
             if verify:
-                if sha256_of(dest) != r.copy_hash:
+                # VBA で表示を整えた納品先は、整えたあとのハッシュ（納品先ハッシュ）と比べる
+                if sha256_of(dest) != (r.dest_hash or r.copy_hash):
                     out.append(Issue(LEVEL_WARN, r.project, "納品先の内容違い",
                                      f"納品先のファイルが、納品コピーしたときと違います: {r.dest_rel}", ids))
                 elif src_ok and sha256_of(src) != r.copy_hash:
@@ -83,7 +84,7 @@ def _check_row(r: Record, delivery: Delivery, verify: bool) -> list[Issue]:
                            else "（overwrite で置き直してください）")
                     out.append(Issue(LEVEL_WARN, r.project, "納品後に原本が更新",
                                      f"納品コピーのあとに原本が変わっています{how}: {r.filename}", ids))
-            elif src_ok and not _same(src, dest, False):
+            elif src_ok and not r.dest_hash and not _same(src, dest, False):  # 整えた納品先は原本と大きさが違う
                 out.append(Issue(LEVEL_WARN, r.project, "納品先の内容違い",
                                  f"納品先と原本のサイズが違います（ハッシュの照合は設定で止めています）: {r.dest_rel}", ids))
         elif r.target in (TARGET_AUTO, TARGET_MANUAL) and src_ok and not _same(src, dest, verify):

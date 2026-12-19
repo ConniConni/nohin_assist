@@ -194,6 +194,13 @@ partner_stamp_sides = []
 # deliver でコピーした直後は、この設定にかかわらず必ず確かめる。
 verify_hash_on_report = true
 
+# 納品先に置いた Excel の表示（倍率 100%・A1 を選んで左上に表示）を、社内の VBA（.vbs）で整える。
+# 書くと deliver-check・deliver-overwrite で、コピーし終えてから、整っていない Excel（xlsx・xlsm・xls）だけを
+# VBA に1回で渡す（ドラッグ＆ドロップと同じ）。VBA のメッセージを閉じると続きが進む。
+# 整えるのは納品先（と自社の Teams）のファイルだけ。作業元の原本は変えない。Windows でだけ使える。
+# 相対パスは、この config.toml の場所から数える。
+# excel_view_script = 'C:\tools\表示を整える.vbs'
+
 # ---- 3-2. Teams 経由の受け渡し（send / pull） ----
 # ※ 仮置き。会社 PC で Teams の同期のされ方・取引先の返し方を確かめたら直す（README「Step 3 の仮置き」参照）。
 [exchange]

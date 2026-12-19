@@ -29,7 +29,7 @@ CLEAR_WITH = {
     "st_self": ("self_at",),
     "st_send": ("send_at", "send_size", "send_mtime", "pull_at"),   # 送り直したら、前の取り込みは関係ない
     "st_partner": (),
-    "st_copy": ("copy_at", "copy_hash"),
+    "st_copy": ("copy_at", "copy_hash", "dest_hash"),
 }
 
 
