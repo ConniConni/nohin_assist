@@ -1,6 +1,6 @@
-# 会社 PC 確認チェックリスト（v0.7.0）
+# 会社 PC 確認チェックリスト（v0.8.0）
 
-v0.7.0 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2・Step 2 の納品コピー・Step 3 の Teams 経由の受け渡し・Step 4 の印影の画像と、社内レビュー記録表への捺印）。v0.5.0 からは、納品先・Teams のフォルダ指定と自社の Teams への配置、未着の行、管理表の並べ直し、捺印依頼シート、指摘なしの記録表の R責任者の日付、管理表の色の修正が加わった。v0.6.1 では、完了日が「ー」の指摘（質問など）の判定の修正、管理表で直したファイル名の戻しと警告、「手動」のセルの色が加わった。v0.7.0 では、取引先捺印の判定（画像の印影と R責任者）、原本が変わった行も取り込む pull、捺印依頼シートの工程名・展開の列・色、印影の所属・名前の寄せ幅の設定が加わった。
+v0.8.0 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2・Step 2 の納品コピー・Step 3 の Teams 経由の受け渡し・Step 4 の印影の画像と、社内レビュー記録表への捺印）。v0.5.0 からは、納品先・Teams のフォルダ指定と自社の Teams への配置、未着の行、管理表の並べ直し、捺印依頼シート、指摘なしの記録表の R責任者の日付、管理表の色の修正が加わった。v0.6.1 では、完了日が「ー」の指摘（質問など）の判定の修正、管理表で直したファイル名の戻しと警告、「手動」のセルの色が加わった。v0.7.0 では、取引先捺印の判定（画像の印影と R責任者）、原本が変わった行も取り込む pull、捺印依頼シートの工程名・展開の列・色、印影の所属・名前の寄せ幅の設定が加わった。v0.8.0 では、「やり直し」列、設計書・試験の仕様書と成績書への捺印、印影が足りない記録表を取り込まない判定、納品先の Excel の表示を整える VBA の呼び出しが加わった。
 この版を1つ取り出せば、全部の Step を上から順に確かめられる。
 
 **使い方**
@@ -18,14 +18,14 @@ v0.7.0 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
 
 ### 0-1. ツールを取り出す
 
-- [ ] `git clone --branch v0.7.0 https://github.com/ConniConni/nohin_assist.git C:\tools\nohin`
+- [ ] `git clone --branch v0.8.0 https://github.com/ConniConni/nohin_assist.git C:\tools\nohin`
       → `C:\tools\nohin\` ができる（「detached HEAD」の注意は問題ない）
-  - すでに取り出してある場合は `cd /d C:\tools\nohin` → `git fetch --tags` → `git checkout v0.7.0`
-- [ ] `cd /d C:\tools\nohin` → `py -m nohin --help` → `納品サポートツール v0.7.0` と出る
+  - すでに取り出してある場合は `cd /d C:\tools\nohin` → `git fetch --tags` → `git checkout v0.8.0`
+- [ ] `cd /d C:\tools\nohin` → `py -m nohin --help` → `納品サポートツール v0.8.0` と出る
 - [ ] `py --version` → `Python 3.11.x` 以上
 - [ ] `py -m pip install -r requirements.txt` → `Successfully installed …`（または `Requirement already satisfied`）。**Pillow** が入る
   - 【記録】 Pillow を入れられたか（社内の制限で入らなかった場合はその旨）: ______
-- [ ] `py -m unittest discover -s tests -t .` → `Ran 245 tests` と `OK`（10分ほどかかる）
+- [ ] `py -m unittest discover -s tests -t .` → `Ran 258 tests` と `OK`（10分ほどかかる）
   - 【記録】 かかった時間: ______
 
 ### 0-2. 前の版の設定を引き継ぐ場合（v0.1.x の `config.toml` がある場合だけ）
@@ -128,6 +128,11 @@ v0.7.0 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
   - [ ] 置き場所のフォルダがない行 → `警告: 自社 Teams にフォルダなし` に出て、納品先にもコピーされない。フォルダは作られない
   - [ ] 本番と同じ構成（`<案件名>\<四半期>\<アイテム名>\<工程>\…`）のフォルダを作って `bin\deliver-check.bat` → 納品先と自社の Teams の両方にファイルができ、「納品コピー」が「済」
   - [ ] 自社の Teams のファイルを別の内容に変えて `bin\deliver-check.bat` → 止まる。`bin\deliver-overwrite.bat` → `_backup\<日時>_納品コピー\自社Teams\` に退避されて上書き
+- 納品先の Excel の表示を VBA で整える場合（v0.8.0 から。混ぜておくファイルは README の「手順 7」）
+  - [ ] `config.toml` の `[deliver]` に `excel_view_script = '<VBA のパス>'` を書き、空の納品先で `bin\deliver-check.bat` → VBA のメッセージが1回だけ出て、納品先の Excel が全シート 100%・A1 になる。作業元と自社の Teams は変わらない
+  - [ ] 2枚目のシートを開いて保存したファイルが、1枚目のシートで開く
+  - [ ] 別のフォルダにある同じ名前のファイルも、読み取り専用のファイルも整っている
+  - [ ] もう一度 `bin\deliver-check.bat` → 止まらず、VBA も呼ばれない
 - [ ] 共有フォルダを納品先にして `bin\deliver-check.bat` と `bin\report.bat`
   - 【記録】 `処理時間: … 秒（… 件・合計 … MB）` の表示: ______
 
