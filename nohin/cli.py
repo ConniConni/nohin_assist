@@ -7,6 +7,7 @@
     python -m nohin pull    [-d delivery.toml] [-c config.toml] [--mode list|overwrite] [--allow-changed-src] [--allow-unstamped]
     python -m nohin restore [-d delivery.toml] [-c config.toml] No [No ...]
     python -m nohin stamp   [-d delivery.toml] [-c config.toml] [--mode list|overwrite]
+    python -m nohin cleanup [-d delivery.toml] [-c config.toml] [--mode list|delete]
     python -m nohin inspect <レビュー記録表.xlsx>
     python -m nohin stamp-image [-c config.toml] [--dept 所属] [--date 2026-11-30] [--name 名前] [-o 印影.png]
 """
@@ -176,6 +177,13 @@ def cmd_pull(args) -> int:
 def cmd_restore(args) -> int:
     cfg, delivery = _load(args)
     return run_restore(cfg, delivery, args.nos)
+
+
+def cmd_cleanup(args) -> int:
+    from .cleanup import run_cleanup
+
+    cfg, delivery = _load(args)
+    return run_cleanup(cfg, delivery, args.mode)
 
 
 def cmd_stamp(args) -> int:
@@ -366,6 +374,12 @@ def main(argv: list[str] | None = None) -> int:
     common(p)
     p.add_argument("nos", nargs="+", type=int, metavar="No", help="管理表の No（複数可）")
     p.set_defaults(func=cmd_restore)
+
+    p = sub.add_parser("cleanup", help="納品が完了したあとに、_backup のバックアップを削除する（既定は一覧を出すだけ）")
+    common(p)
+    p.add_argument("--mode", choices=("list", "delete"), default="list",
+                   help="list: 一覧のみ（既定）/ delete: 判定が「完了」のときだけ消す（元に戻せない）")
+    p.set_defaults(func=cmd_cleanup)
 
     p = sub.add_parser("stamp", help="社内レビュー記録表の捺印欄に印影を貼る（既定は一覧を出すだけ）")
     common(p)
