@@ -6,6 +6,7 @@ VBA（cscript）は Mac では動かないので、run_script を「中身を変
 import os
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from nohin import deliver as deliver_mod
@@ -169,7 +170,8 @@ class DeliverViewTest(DemoBase):
 
     def test_not_windows_stops_before_copying(self):
         self.runnable.side_effect = excel_view.check_runnable
-        with mock.patch("nohin.excel_view.os.name", "posix"):
+        # os.name を直接変えると pathlib にも効き、Windows では Path を作れなくなる。excel_view から見える os だけを変える
+        with mock.patch.object(excel_view, "os", SimpleNamespace(name="posix")):
             code, out = self.deliver("check")
         self.assertEqual(code, 2, out)
         self.assertIn("Windows でだけ使えます", out)
