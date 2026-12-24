@@ -180,13 +180,13 @@ own_teams_dir = '<案件名>\{quarter}'
 ### 手順 1. ツールを取り出す（GitHub からクローン）
 
 リポジトリは公開（https://github.com/ConniConni/nohin_assist）なので、GitHub へのログインは要らない。
-試す版はタグで指定する（例: `v0.9.1`）。
+試す版はタグで指定する（例: `v0.9.2`）。
 
 | 操作 | 期待結果 |
 | ---- | -------- |
 | `git --version` | `git version 2.…` が表示される。表示されない場合は Git for Windows が必要（社内で許可されているか確認する） |
-| `git clone --branch v0.9.1 https://github.com/ConniConni/nohin_assist.git C:\tools\nohin` | `C:\tools\nohin\` ができ、中に `nohin\`、`bin\`、`tests\`、`README.md` などがある。英語で「detached HEAD」の注意が出るが、決まった版を開いているという意味で問題ない |
-| `cd /d C:\tools\nohin` → `py -m nohin --help` | `usage: nohin …` の下に `納品サポートツール v0.9.1` と表示される |
+| `git clone --branch v0.9.2 https://github.com/ConniConni/nohin_assist.git C:\tools\nohin` | `C:\tools\nohin\` ができ、中に `nohin\`、`bin\`、`tests\`、`README.md` などがある。英語で「detached HEAD」の注意が出るが、決まった版を開いているという意味で問題ない |
+| `cd /d C:\tools\nohin` → `py -m nohin --help` | `usage: nohin …` の下に `納品サポートツール v0.9.2` と表示される |
 
 - パスが長くなりすぎないよう、`C:\tools\` などの浅い場所に取り出す。
 - 会社 PC ではコミット・push をしない。試行の結果はメモで持ち帰る（社内の情報が混ざらないようにするため）。
@@ -292,6 +292,14 @@ v0.1.1 で作った `config.toml`・管理表をそのまま使うと、レビ�
 | `config.toml` の `[review_record]` に `self_stamp_sides = ["社内"]` の1行を足す（`self_stamp = true` の下） | 社外のレビュー記録表の「自社捺印」が「不要」になる（お客様がすべて押すため） |
 | 実際のレビュー記録表を1つ `bin\inspect.bat` にドラッグ＆ドロップする | 「表なし」にならず、`指摘の表: シート「レビュー記録」の 18 行目が見出し`（行がずれていなければ）と、指摘の行ごとに変更承認・確認者の「押せる／まだ押せない（空の列）／不要」が表示される |
 | `py -m nohin collect -d delivery.toml --new` で管理表を作り直す | 前の管理表が `_backup\` に残る。社外のレビュー記録表の「自社捺印」が「不要」、レビュー記録表の行に「記録表の状況」「指摘の進捗」「承認印の日付」が入っている。追記（`--new` なし）では既存の行のステータスは変わらないので、作り直さない場合は手で直す |
+
+### 前の版から入れ替えたとき（v0.9.1 → v0.9.2）
+
+`config.toml`・`delivery.toml` は書き足さなくてよい。管理表も作り直さなくてよい。v0.9.0 から入れ替えるときも同じ。
+
+| 変わったこと | すること | 期待結果 |
+|---|---|---|
+| 管理表の作り直し（`collect --new`）を `bin\collect-new.bat` でできるようになった | なし（使うときは管理表の Excel を閉じてから実行し、確認に `y` と答える） | `管理表を作り直します。以前の管理表: …` と出て、前の管理表が `_backup\` に残る。`y` 以外なら何も変わらない |
 
 ### 前の版から入れ替えたとき（v0.9.0 → v0.9.1）
 
