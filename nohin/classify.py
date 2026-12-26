@@ -128,7 +128,7 @@ def expected_location(kind: str) -> str | None:
 def stamp_needs(kind: str, doc_name: str, side: str, cfg: Config) -> tuple[bool, bool] | None:
     """(自社捺印がいるか, 取引先捺印がいるか)。種別・文書名が決まらなければ None。"""
     if kind == KIND_DOC:
-        rule = next((d for d in cfg.documents if d.name == doc_name), None)
+        rule = cfg.document(doc_name)
         return (rule.self_stamp, rule.partner_stamp) if rule else None
     if kind in (KIND_RV, KIND_CL) and side:
         rr = cfg.review_record if kind == KIND_RV else cfg.checklist

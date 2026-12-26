@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 
-from .config import SLOT_APPROVAL, SLOT_CHANGE, SLOT_CONFIRM, Delivery
+from .config import FORM_HISTORY, FORM_REPORT, SLOT_APPROVAL, SLOT_CHANGE, SLOT_CONFIRM, Delivery
 from .doc_forms import ROLE_APPROVE, ROLE_CREATE, SIDE_REPORT, SIDE_SPEC, Frame, read_cover, read_history
 from .deliver import MAX_LIST, Output, _no, _print_stats
 from .fileops import CopyError, backup_file, copy_verified, is_editing, norm_key, reset_stats
@@ -57,7 +57,7 @@ CAT_MANUAL = "手動"
 CAT_CHECK = "要確認"
 CAT_EXCLUDE = "除外"
 
-FORM_RV, FORM_HISTORY, FORM_COVER = "記録表", "更新履歴", "表紙"
+FORM_RV, FORM_COVER = "記録表", "表紙"  # 設計書は FORM_HISTORY
 ROLE_HANDLER = "担当"
 HANDLER_ROLES = (SLOT_CONFIRM, ROLE_HANDLER, ROLE_CREATE)       # 担当者（[stamp] handler・管理表の「対応者」）の名前で押す欄
 APPROVER_ROLES = (SLOT_CHANGE, SLOT_APPROVAL, ROLE_APPROVE)     # 承認者（[stamp] approver・管理表の「承認者」）の名前で押す欄
@@ -117,9 +117,11 @@ def is_target(r: Record, cfg=None, delivery: Delivery | None = None) -> bool:
 
 
 def is_doc_target(r: Record, cfg, delivery: Delivery | None) -> bool:
-    """ドキュメントの行で、stamp_documents = true の案件の、[doc_stamp] に書いた文書。"""
-    return (cfg is not None and delivery is not None and r.kind == KIND_DOC and r.st_self != ST_NA
-            and r.doc_name in cfg.doc_stamp.doc_names and delivery.project(r.project).stamp_documents)
+    """ドキュメントの行で、stamp_documents = true の案件の、[[documents]] に stamp_form を書いた文書。"""
+    if cfg is None or delivery is None or r.kind != KIND_DOC or r.st_self == ST_NA:
+        return False
+    rule = cfg.document(r.doc_name, r.process)
+    return rule is not None and bool(rule.stamp_form) and delivery.project(r.project).stamp_documents
 
 
 def manual_docs(records: list[Record], cfg, delivery: Delivery | None) -> list[Record]:
@@ -256,8 +258,7 @@ def _slots(r: Record, res: ReviewTableResult, centers, cfg) -> Plan:
 # ---------------------------------------------------------------- ドキュメント本体
 
 def _doc_plan(r: Record, src: Path, cfg, records) -> Plan:
-    ds = cfg.doc_stamp
-    if r.doc_name in ds.history_docs:
+    if cfg.document(r.doc_name, r.process).stamp_form == FORM_HISTORY:
         return _history_plan(r, src, cfg)
     return _cover_plan(r, src, cfg, records)
 
@@ -302,17 +303,17 @@ def _history_plan(r: Record, src: Path, cfg) -> Plan:
 
 
 def _cover_plan(r: Record, src: Path, cfg, records) -> Plan:
-    ds = cfg.doc_stamp
-    res = read_cover(src, ds)
+    rule = cfg.document(r.doc_name, r.process)
+    res = read_cover(src, cfg.doc_stamp)
     if not res.readable:
         return Plan(r, CAT_BLOCKED, note=res.error)
     p = Plan(r, "", sheet=res.sheet, form=FORM_COVER)
     if res.manual:
         p.manual.append(f"表紙（{res.manual}）")
         return p
-    is_report = r.doc_name in ds.report_docs
+    is_report = rule.stamp_form == FORM_REPORT
     own = res.sides[SIDE_REPORT if is_report else SIDE_SPEC]
-    roles = [ROLE_CREATE] + ([ROLE_APPROVE] if r.doc_name in ds.approve_docs else [])
+    roles = [ROLE_CREATE] + ([ROLE_APPROVE] if rule.stamps_approval else [])
     lacking = [x for x in roles if x not in own.frames]
     if lacking:
         p.manual.append(f"{own.side}（「{'・'.join(lacking)}」の枠が見つからない）")
@@ -343,11 +344,7 @@ def _item(name: str) -> str:
 
 def pair_spec(r: Record, records, cfg) -> tuple[Record | None, str]:
     """成績書の対の仕様書（同じ案件で、ファイル名の「_」から後ろが同じ）。見つからなければ理由を返す。"""
-    ds = cfg.doc_stamp
-    i = ds.report_docs.index(r.doc_name) if r.doc_name in ds.report_docs else -1
-    if not 0 <= i < len(ds.spec_docs):
-        return None, "対の仕様書の文書名が決まらない（[doc_stamp] の report_docs と spec_docs を同じ順に書く）"
-    spec_name = ds.spec_docs[i]
+    spec_name = cfg.document(r.doc_name, r.process).spec_name
     found = [x for x in records if x.project == r.project and x.doc_name == spec_name and not x.planned
              and x.target != TARGET_EXCLUDE and _item(x.filename) == _item(r.filename)]
     if not found:
@@ -463,7 +460,7 @@ def print_plan(plans: list[Plan], out: Output, docs_by_hand: int = 0) -> None:
         else:
             out(f"  {cat} {len(rows)} 件")
     if docs_by_hand:
-        out(f"  ドキュメント（手で押す。stamp_documents が false の案件・[doc_stamp] にない文書） {docs_by_hand} 件")
+        out(f"  ドキュメント（手で押す。stamp_documents が false の案件・stamp_form のない文書） {docs_by_hand} 件")
 
 
 def _print_rest(p: Plan, out: Output) -> None:

@@ -128,6 +128,12 @@ class UnknownKeyTest(unittest.TestCase):
         self.assertIn("[checklist] に self_stamp_sides", out)
         self.assertIn("[checklist] は []", out)  # 記録表の値を写して、チェックリストまで捺印が要ることにしないように
 
+    def test_old_doc_lists_stop(self):
+        """v0.9.3 までは、押す文書を [doc_stamp] に並べていた。残っていれば止める。"""
+        out = self.config_error('[doc_stamp]\nhistory_docs = ["機能設計書"]\napprove_docs = ["単体試験仕様書"]')
+        self.assertIn("[doc_stamp] の history_docs", out)
+        self.assertIn("[doc_stamp] の approve_docs", out)
+
     def test_wrong_brackets(self):
         out = self.error(load_delivery, '[delivery]\nname = "x"\n[projects]\nname = "案件A"\nroot = "a"\n')
         self.assertIn("[[projects]] の見出しの下に", out)
@@ -140,6 +146,50 @@ class UnknownKeyTest(unittest.TestCase):
             keys = r"quarter|dest_root|teams_root|dest_dir|teams_dir|name|root|stamp_documents"
             p.write_text(re.sub(rf"(?m)^# (\[\[projects\]\]$|(?:{keys}) = )", r"\1", text), encoding="utf-8")
             self.assertEqual(len(load_delivery(p).projects), 5)
+
+
+class StampFormTest(unittest.TestCase):
+    """[[documents]] の stamp_form（捺印欄の様式）と spec_name（成績書の対の仕様書）。"""
+
+    def load(self, old: str = "", new: str = ""):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "config.toml"
+            text = EXAMPLE.read_text(encoding="utf-8")
+            self.assertIn(old, text)
+            p.write_text(text.replace(old, new) if old else text, encoding="utf-8")
+            return load_config(p)
+
+    def test_example(self):
+        """見本の様式・対の仕様書・承認も自社が押すか（結合の承認は取引先が押す）。"""
+        self.assertEqual({d.name: (d.stamp_form, d.spec_name, d.stamps_approval) for d in self.load().documents
+                          if d.stamp_form},
+                         {"機能設計書": ("更新履歴", "", False),
+                          "単体試験仕様書": ("仕様書", "", True), "単体試験成績書": ("成績書", "単体試験仕様書", True),
+                          "結合試験仕様書": ("仕様書", "", False), "結合試験成績書": ("成績書", "結合試験仕様書", False)})
+
+    def test_bad_values(self):
+        for old, new, message in (
+                ('stamp_form = "更新履歴"', 'stamp_form = "設計書"', "機能設計書.*更新履歴 / 仕様書 / 成績書"),
+                ('spec_name = "単体試験仕様書"\n', "", "単体試験成績書.*対の仕様書の name"),
+                ('spec_name = "単体試験仕様書"', 'spec_name = "機能設計書"', "単体試験成績書.*対の仕様書の name"),
+                ('stamp_form = "更新履歴"', 'stamp_form = "更新履歴"\nspec_name = "単体試験仕様書"', "だけ書いて")):
+            with self.subTest(new=new), self.assertRaisesRegex(ConfigError, message):
+                self.load(old, new)
+
+    def test_stamp_documents_without_any_form(self):
+        """前の版の [[documents]] のままだと、どの文書も手で押すことになる。黙って進めない。"""
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "config.toml"
+            p.write_text(re.sub(r"(?m)^(stamp_form|spec_name) = .*\n", "", EXAMPLE.read_text(encoding="utf-8")),
+                         encoding="utf-8")
+            cfg = load_config(p)
+            q = Path(d) / "delivery.toml"
+            text = '[delivery]\nname = "x"\n[[projects]]\nname = "案件A"\nroot = "a"\n'
+            q.write_text(text, encoding="utf-8")
+            load_delivery(q, cfg)
+            q.write_text(text + "stamp_documents = true\n", encoding="utf-8")
+            with self.assertRaisesRegex(ConfigError, "stamp_form が1つもありません"):
+                load_delivery(q, cfg)
 
 
 if __name__ == "__main__":

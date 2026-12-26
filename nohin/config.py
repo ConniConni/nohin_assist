@@ -22,6 +22,13 @@ class Process:
     review_sides: tuple[str, ...] = ()  # レビューを行う社内外。collect で、まだない記録表・チェックリストの「未着」の行を作る
 
 
+# ドキュメントの捺印欄の様式（stamp で押す場所）。[[documents]] の stamp_form に書く
+FORM_HISTORY = "更新履歴"   # 設計書: 更新履歴の、更新日付が入っている最後の版の「担当」
+FORM_SPEC = "仕様書"        # 試験の仕様書: 表紙の仕様書側の「作成」（と「承認」）
+FORM_REPORT = "成績書"      # 試験の成績書: 表紙の成績書側の「作成」（と「承認」）。仕様書側には対の仕様書の印影を写す
+STAMP_FORMS = (FORM_HISTORY, FORM_SPEC, FORM_REPORT)
+
+
 @dataclass(frozen=True)
 class DocRule:
     process: str
@@ -29,6 +36,13 @@ class DocRule:
     patterns: tuple[re.Pattern, ...]
     self_stamp: bool
     partner_stamp: bool
+    stamp_form: str = ""  # 捺印欄の様式（STAMP_FORMS のどれか。空なら stamp では押さず、手で押す）
+    spec_name: str = ""   # 成績書だけ: 対の仕様書の name
+
+    @property
+    def stamps_approval(self) -> bool:
+        """表紙の「承認」も自社が押すか。取引先の捺印が要る文書（結合試験など）の承認は、取引先が押す。"""
+        return not self.partner_stamp
 
 
 @dataclass(frozen=True)
@@ -94,15 +108,11 @@ class DocStampConfig:
 
     押すのは delivery.toml の [[projects]] で stamp_documents = true の案件だけ。
     """
-    # 設計書: 更新履歴の、更新日付が入っている最後の版の「担当」に押す
-    history_docs: tuple[str, ...] = ("機能設計書",)
+    # 設計書（stamp_form = "更新履歴"）: 更新日付が入っている最後の版の「担当」に押す
     history_sheet_names: tuple[str, ...] = ("更新履歴",)
     history_date_labels: tuple[str, ...] = ("更新日付",)
     history_stamp_labels: tuple[str, ...] = ("担当",)
-    # 試験の仕様書・成績書: 表紙の仕様書側・成績書側の「作成」（と「承認」）に押す
-    spec_docs: tuple[str, ...] = ("単体試験仕様書", "結合試験仕様書")
-    report_docs: tuple[str, ...] = ("単体試験成績書", "結合試験成績書")
-    approve_docs: tuple[str, ...] = ("単体試験仕様書", "単体試験成績書")  # 承認の欄も自社が押す文書
+    # 試験（stamp_form = "仕様書"・"成績書"）: 表紙の仕様書側・成績書側の「作成」（と「承認」）に押す
     spec_headings: tuple[str, ...] = ("テスト仕様書",)
     report_headings: tuple[str, ...] = ("テスト成績書",)
     create_labels: tuple[str, ...] = ("作成",)
@@ -111,10 +121,6 @@ class DocStampConfig:
     # 日付は「変更履歴」シートの表の、日付の見出しの下（1行目）を読む
     created_sheet_names: tuple[str, ...] = ("変更履歴",)
     created_date_labels: tuple[str, ...] = ("日付",)
-
-    @property
-    def doc_names(self) -> tuple[str, ...]:
-        return self.history_docs + self.spec_docs + self.report_docs
 
 
 # 社内レビュー記録表で自社が押す欄: 行ごとの変更承認（承認者）・確認者（対応者）と、承認欄の R責任者（承認者）
@@ -163,6 +169,11 @@ class Config:
 
     def process_by_rv_name(self, name: str) -> Process | None:
         return next((p for p in self.processes.values() if p.rv_name == name), None)
+
+    def document(self, name: str, process: str = "") -> DocRule | None:
+        """文書名のルール。同じ名前が複数の工程にあれば、process のものを優先する。"""
+        found = [d for d in self.documents if d.name == name]
+        return next((d for d in found if d.process == process), found[0] if found else None)
 
     def documents_for(self, code: str) -> list[DocRule]:
         return [d for d in self.documents if d.process == code]
@@ -379,7 +390,10 @@ def load_config(path: str | Path) -> Config:
             patterns=tuple(_compile(p, f"{where}.patterns") for p in _require(d, "patterns", where)),
             self_stamp=bool(d.get("self_stamp", False)),
             partner_stamp=bool(d.get("partner_stamp", False)),
+            stamp_form=d.get("stamp_form", ""),
+            spec_name=d.get("spec_name", ""),
         ))
+    _check_stamp_forms(docs)
 
     stamp = raw.get("stamp", {})
     rt_raw = raw.get("review_table", {})
@@ -450,6 +464,21 @@ def load_config(path: str | Path) -> Config:
         exchange=ExchangeConfig(return_mode=return_mode, return_dir=return_dir.strip(), settle_minutes=settle),
         doc_stamp=doc_stamp,
     )
+
+
+def _check_stamp_forms(docs: list[DocRule]) -> None:
+    """[[documents]] の stamp_form と、成績書の spec_name（対の仕様書）を確かめる。"""
+    specs = [d.name for d in docs if d.stamp_form == FORM_SPEC]
+    for d in docs:
+        where = f"[[documents]]（{d.name}）"
+        if d.stamp_form not in ("", *STAMP_FORMS):
+            raise ConfigError(f"{where} の stamp_form は {' / '.join(STAMP_FORMS)} のどれかで書いてください"
+                              f"（手で押すなら書かない）: {d.stamp_form!r}")
+        if d.stamp_form == FORM_REPORT and d.spec_name not in specs:
+            raise ConfigError(f"{where} の spec_name に、対の仕様書の name を書いてください"
+                              f"（stamp_form が「{FORM_SPEC}」の文書: {'・'.join(specs) or 'なし'}）")
+        if d.stamp_form != FORM_REPORT and d.spec_name:
+            raise ConfigError(f"{where} の spec_name は、stamp_form が「{FORM_REPORT}」の文書にだけ書いてください")
 
 
 def _doc_stamp(d: dict) -> DocStampConfig:
@@ -581,6 +610,9 @@ def load_delivery(path: str | Path, cfg: Config | None = None) -> Delivery:
         stamp_docs = p.get("stamp_documents", False)
         if not isinstance(stamp_docs, bool):
             raise ConfigError(f"{where}.stamp_documents は true か false で書いてください")
+        if stamp_docs and cfg is not None and not any(d.stamp_form for d in cfg.documents):
+            raise ConfigError(f"{where}.stamp_documents が true ですが、config.toml の [[documents]] に stamp_form が"
+                              "1つもありません。config.example.toml を見て、stamp で押す文書に書いてください")
         root = _require(p, "root", where)
         if not isinstance(root, str):
             raise ConfigError(f"{where}.root はパスの文字列で書いてください")

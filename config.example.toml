@@ -115,6 +115,12 @@ review_sides = ["社内", "社外"]
 # patterns     : ファイル名の決まり（正規表現）
 # self_stamp   : 自社の捺印が要るか（true / false）
 # partner_stamp: 取引先の捺印が要るか（true なら管理表の「捺印依頼」シートに載る）
+# stamp_form   : 捺印欄の様式。stamp でこの文書にも押すなら書く（書かなければ手で押す）
+#                押すのは、delivery.toml で stamp_documents = true にした案件だけ
+#                  "更新履歴" … 設計書。更新履歴の最後の版の「担当」
+#                  "仕様書"   … 試験の仕様書。表紙の「作成」（partner_stamp = false なら「承認」も）
+#                  "成績書"   … 試験の成績書。押す欄は仕様書と同じ。対の仕様書の印影も写す
+# spec_name    : 成績書だけに書く。対の仕様書の name
 
 [[documents]]
 process = "030"
@@ -129,6 +135,7 @@ name = "機能設計書"
 patterns = ['^機能設計書_.+\.xlsx$']
 self_stamp = true
 partner_stamp = true
+stamp_form = "更新履歴"
 
 [[documents]]
 process = "060"
@@ -136,6 +143,7 @@ name = "単体試験仕様書"
 patterns = ['^単体試験仕様書_.+\.xlsx$']
 self_stamp = true
 partner_stamp = false
+stamp_form = "仕様書"
 
 [[documents]]
 process = "070"
@@ -143,6 +151,8 @@ name = "単体試験成績書"
 patterns = ['^単体試験成績書_.+\.xlsx$']
 self_stamp = true
 partner_stamp = false
+stamp_form = "成績書"
+spec_name = "単体試験仕様書"
 
 [[documents]]
 process = "080"
@@ -150,6 +160,7 @@ name = "結合試験仕様書"
 patterns = ['^結合試験仕様書_.+\.xlsx$']
 self_stamp = true
 partner_stamp = true
+stamp_form = "仕様書"
 
 [[documents]]
 process = "090"
@@ -157,6 +168,8 @@ name = "結合試験成績書"
 patterns = ['^結合試験成績書_.+\.xlsx$']
 self_stamp = true
 partner_stamp = true
+stamp_form = "成績書"
+spec_name = "結合試験仕様書"
 
 [[documents]]
 process = "090"

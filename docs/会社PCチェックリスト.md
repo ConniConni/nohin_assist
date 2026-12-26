@@ -25,7 +25,7 @@ v0.9.3 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
 - [ ] `py --version` → `Python 3.11.x` 以上
 - [ ] `py -m pip install -r requirements.txt` → `Successfully installed …`（または `Requirement already satisfied`）。**Pillow** が入る
   - 【記録】 Pillow を入れられたか（社内の制限で入らなかった場合はその旨）: ______
-- [ ] `py -m unittest discover -s tests -t .` → `Ran 283 tests` と `OK`（10分ほどかかる）。`OK (skipped=1)` でも、飛ばしたのが `test_linked_backup_root_refuses` なら問題ない（リンクを作る権限がないため）
+- [ ] `py -m unittest discover -s tests -t .` → `Ran 287 tests` と `OK`（10分ほどかかる）。`OK (skipped=1)` でも、飛ばしたのが `test_linked_backup_root_refuses` なら問題ない（リンクを作る権限がないため）
   - 【記録】 かかった時間: ______
 
 ### 0-2. 前の版の設定を引き継ぐ場合
@@ -40,6 +40,8 @@ v0.3.0 までの `config.toml` がある場合だけ（`[review_table]` に `act
 どの版の設定でも行う。`config.toml`・`delivery.toml` に使えない項目（書き間違い・前の版の項目）があると止まる。
 
 - [ ] `config.toml` の `[review_record]` の `self_stamp = true` の行を消し（`self_stamp_sides = ["社内"]` は残す）、`[checklist]` の `self_stamp = false` を `self_stamp_sides = []` に書き換える（`[[documents]]` の `self_stamp` はそのまま）
+- [ ] ドキュメントにも stamp で押す場合: `config.toml` の `[[documents]]` のうち、機能設計書に `stamp_form = "更新履歴"`、単体・結合の試験仕様書に `stamp_form = "仕様書"`、試験成績書に `stamp_form = "成績書"` と `spec_name = "<対の仕様書の name>"` を足す（`config.example.toml` から写せる。調査検討書と試験結果報告書には書かない）
+- [ ] `config.toml` の `[doc_stamp]` に `history_docs`・`spec_docs`・`report_docs`・`approve_docs` があれば、その行を消す。`approve_docs` に書いてある文書が `partner_stamp = false`、書いていない試験の仕様書・成績書が `partner_stamp = true` になっているかを確かめてから消す（表紙の「承認」を自社が押すかは、これからは `partner_stamp` で決まる）
 - [ ] `bin\check-names.bat` → `使えない項目があります` と出たら、書き間違いは名前を直し、前の版の項目（`own_teams_root`・`own_teams_dir`・`company_name`・`default_stamper` など）は行を消す（`default_stamper` は `handler` に書き換える）。出なくなるまで繰り返す
 - 【記録】 止まった項目: ______
 
@@ -230,7 +232,7 @@ v0.3.0 までの `config.toml` がある場合だけ（`[review_table]` に `act
 
 **本物では試さない。** 設計書（パターン①・②）、単体・結合の試験仕様書・成績書を複製してダミーにする。成績書は、消し忘れの斜線があるものも1つ用意する。
 
-- [ ] `config.toml` に前の版の `[doc_stamp]` の節があれば消す（書かなければ今の様式の既定値を使う）
+- [ ] `config.toml` に前の版の `[doc_stamp]` の節があれば消す（書かなければ今の様式の既定値を使う）。`[[documents]]` の設計書・試験の仕様書・成績書に `stamp_form` があることも確かめる
 - [ ] それぞれのダミーを `bin\inspect.bat` にドロップする（ヒアリングシートの M の確認も兼ねる）
   - 設計書: `更新履歴（設計書）` に版が並び、更新日付のある最後の版に `← 押す版`。`担当 … → 枠 …` が右の部分の担当の捺印欄を指している
   - 試験: `表紙` に仕様書側・成績書側の 作成・審査・承認 の枠。審査と、仕様書の成績書側は `斜線あり`。`日付（変更履歴）` が読めている
@@ -238,6 +240,7 @@ v0.3.0 までの `config.toml` がある場合だけ（`[review_table]` に `act
   - 【記録】 違っていたところ（ラベルの文字・枠の位置）: ______
 - [ ] 試し用の `delivery.toml` の案件に `stamp_documents = true` を書き、`py -m nohin collect -d delivery.toml`
 - [ ] `bin\stamp.bat` → `押すドキュメント` に、押す枠・日付・名前・`斜線を消す`・`… から写す` が出て、何も変更されない
+  - 出ない文書があれば、`[[documents]]` のその文書に `stamp_form` があるかを見る
 - [ ] `bin\stamp-overwrite.bat` → `y`。成績書は1回目で成績書側、仕様書を押したあとの2回目で仕様書側（写し）が入る
 - [ ] 押したファイルを Excel で開く → **修復のメッセージが出ない**。保存して閉じ、開き直しても印影が残る
 - [ ] 設計書: 最後の版の担当の枠に印影がある。承認・審査（取引先）と前の版には増えていない
