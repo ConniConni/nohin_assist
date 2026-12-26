@@ -139,7 +139,7 @@ class WorkFolderInTeamsTest(unittest.TestCase):
         d = self.demo / "delivery.toml"
         text = d.read_text(encoding="utf-8")
         text = text.replace('teams_root = "teams"\n', 'teams_root = "teams/{quarter}"\nquarter = "2026_4Q"\n')
-        text = text.replace('root = "src/案件A"\n', f'root = "own/案件名A/2026_4Q/アイテム1"\ndest_dir = "{SIGN}"\n'
+        text = text.replace('root = "src/案件A"\n', f'root = "own/案件名A/{{quarter}}/アイテム1"\ndest_dir = "{SIGN}"\n'
                             'teams_dir = \'案件名A\\アイテム1\'\n')
         d.write_text(text, encoding="utf-8")
         self.dfile = str(d)
@@ -194,16 +194,20 @@ class WorkFolderInTeamsTest(unittest.TestCase):
 
 
 class ProjectDirConfigTest(unittest.TestCase):
-    def load(self, extra: str, name: str = "案件A", head: str = ""):
+    def load(self, extra: str, name: str = "案件A", head: str = "", root: str = "src"):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "delivery.toml"
-            p.write_text(f'[delivery]\nname = "x"\n{head}\n[[projects]]\nname = "{name}"\nroot = "src"\n{extra}\n',
+            p.write_text(f'[delivery]\nname = "x"\n{head}\n[[projects]]\nname = "{name}"\nroot = "{root}"\n{extra}\n',
                          encoding="utf-8")
             return load_delivery(p)
 
     def test_quarter(self):
         dv = self.load("teams_dir = '案件A\\{quarter}'", head='quarter = "2026_4Q"\n')
         self.assertEqual(dv.projects[0].teams_prefix, ["案件A", "2026_4Q"])
+        dv = self.load("", head='quarter = "2026_4Q"\n', root="own/案件A/{quarter}")
+        self.assertEqual(dv.projects[0].root.parts[-3:], ("own", "案件A", "2026_4Q"))
+        with self.assertRaises(ConfigError):  # quarter がない
+            self.load("", root="own/{quarter}")
         with self.assertRaises(ConfigError):  # quarter がない
             self.load("teams_dir = '{quarter}\\案件A'")
         with self.assertRaises(ConfigError):  # 使えない置き換え

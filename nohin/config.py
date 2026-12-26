@@ -530,7 +530,11 @@ def load_delivery(path: str | Path, cfg: Config | None = None) -> Delivery:
         stamp_docs = p.get("stamp_documents", False)
         if not isinstance(stamp_docs, bool):
             raise ConfigError(f"{where}.stamp_documents は true か false で書いてください")
-        projects.append(Project(name=pname, root=resolve(_require(p, "root", where)), processes=procs,
+        root = _require(p, "root", where)
+        if not isinstance(root, str):
+            raise ConfigError(f"{where}.root はパスの文字列で書いてください")
+        root = resolve(_fill(root, quarter, f"{where}.root"))
+        projects.append(Project(name=pname, root=root, processes=procs,
                                 allow_multiple=tuple(multi), stamp_documents=stamp_docs, **dirs))
     if not projects:
         raise ConfigError("delivery.toml に [[projects]] が1つもありません")

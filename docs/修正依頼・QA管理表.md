@@ -159,7 +159,7 @@
 変えたこと（2026-12-26。v0.9.3 の次の版）:
 
 - 自社の Teams と作業元は、実際には同じフォルダだと分かった。deliver で自社の Teams にも置く機能（`own_teams_root`・`own_teams_dir`・「自社Teams(相対)」）はなくした。上の2026-12-08 の決定のうち、自社の Teams の分は今は使わない。
-- 自社の Teams の同期フォルダを `[[projects]]` の `root` に書く。
+- `[[projects]]` の `root` で `{quarter}` を使えるようにした。自社の Teams の同期フォルダを `root` に書く。
 
 残っていること:
 
