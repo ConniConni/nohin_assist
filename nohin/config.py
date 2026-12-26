@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import re
 import tomllib
 from dataclasses import dataclass, field
@@ -76,8 +77,6 @@ RT_LIST_KEYS = ("sheet_names", "finding_labels", "finding_date_labels", "change_
                 "not_required_marks", "no_finding_marks")
 RT_REQUIRED_KEYS = ("finding_labels", "finding_date_labels", "change_stamp_labels", "done_date_labels",
                     "confirm_stamp_labels", "approval_labels")
-# v0.1.1 までの書き方（1行の見出し）。残っていると新しい既定値が効かないので止める
-RT_OLD_KEYS = ("action_labels", "date_labels", "self_stamp_labels", "partner_stamp_labels")
 
 
 RETURN_SAME_NAME = "same_name"    # 取引先が、送ったファイルを同じ場所・同じ名前で上書きして返す
@@ -120,9 +119,6 @@ class DocStampConfig:
     @property
     def doc_names(self) -> tuple[str, ...]:
         return self.history_docs + self.spec_docs + self.report_docs
-
-
-DOC_STAMP_KEYS = tuple(DocStampConfig.__dataclass_fields__)
 
 
 # 社内レビュー記録表で自社が押す欄: 行ごとの変更承認（承認者）・確認者（対応者）と、承認欄の R責任者（承認者）
@@ -232,6 +228,71 @@ def _load_toml(path: Path) -> dict:
         raise ConfigError(f"{path.name} の書式が正しくありません: {e}") from e
 
 
+def _fields(cls) -> tuple[str, ...]:
+    return tuple(cls.__dataclass_fields__)
+
+
+REVIEW_RULE_KEYS = ("patterns", "self_stamp", "self_stamp_sides", "partner_stamp_sides")
+# 節の名前 → 書ける項目。ここにない項目があれば止める（書き間違いや前の版の項目が、黙って無視されないように）
+CONFIG_KEYS = {
+    "stamp": ("handler", "approver", "department", "slots"),
+    "processes": _fields(Process),
+    "documents": _fields(DocRule),
+    "review_record": REVIEW_RULE_KEYS,
+    "checklist": REVIEW_RULE_KEYS,
+    "deliver": ("verify_hash_on_report", "excel_view_script"),
+    "exchange": _fields(ExchangeConfig),
+    "stamp_image": _fields(StampImageConfig),
+    "layout": _fields(Layout),
+    "review_table": _fields(ReviewTableConfig),
+    "doc_stamp": _fields(DocStampConfig),
+}
+DELIVERY_KEYS = {
+    "delivery": ("name", "work_dir", "dest_root", "teams_root", "quarter"),
+    "projects": _fields(Project),
+}
+REPEATED = ("processes", "documents", "projects")  # [[ ]] で並べて書く節
+
+
+def _header(section: str) -> str:
+    return f"[[{section}]]" if section in REPEATED else f"[{section}]"
+
+
+def _hint(key: str, allowed, sections: dict[str, tuple[str, ...]]) -> str:
+    """使えない項目について、書こうとしたと思われるもの（ほかの節の項目か、似た名前）。"""
+    home = next((s for s, keys in sections.items() if key in keys), None)
+    if home:
+        return f"（{_header(home)} の項目では？ 見出しの下に書いてください）"
+    # 1〜2文字の違いだけを候補にする。緩めると、廃止した own_teams_root に teams_root（顧客への送り先）を勧めてしまう
+    near = difflib.get_close_matches(key, allowed, n=1, cutoff=0.9)
+    return f"（{near[0]} の書き間違い？）" if near else ""
+
+
+def _check_keys(raw: dict, sections: dict[str, tuple[str, ...]], filename: str) -> None:
+    """節と項目の名前を確かめる。使えないものがあれば、まとめて示して止める。"""
+    bad = []
+    for section, value in raw.items():
+        if section not in sections:
+            is_section = isinstance(value, dict) or (isinstance(value, list) and value
+                                                     and all(isinstance(t, dict) for t in value))
+            label = f"[{section}]" if is_section else f"見出しの外の {section}"
+            bad.append(label + _hint(section, sections, sections))
+            continue
+        repeated = section in REPEATED
+        tables = value if repeated else [value]
+        if not isinstance(tables, list) or not all(isinstance(t, dict) for t in tables):
+            raise ConfigError(f"{filename} の {section} は、{_header(section)} の見出しの下に項目を並べて書いてください")
+        for i, table in enumerate(tables, 1):
+            where = _header(section)
+            if repeated:
+                where += f"（{table.get('name') or table.get('code') or f'{i}番目'}）"
+            bad += [f"{where} の {key}{_hint(key, sections[section], sections)}"
+                    for key in table if key not in sections[section]]
+    if bad:
+        raise ConfigError(f"{filename} に使えない項目があります。\n" + "\n".join(f"  - {b}" for b in bad)
+                          + "\n書き間違いなら名前を直し、前の版の項目ならその行を消してください。")
+
+
 def _compile(pattern: str, where: str, required_groups: tuple[str, ...] = ()) -> re.Pattern:
     try:
         rx = re.compile(pattern)
@@ -277,6 +338,7 @@ def _review_sides(value, where: str) -> tuple[str, ...]:
 def load_config(path: str | Path) -> Config:
     path = Path(path).resolve()
     raw = _load_toml(path)
+    _check_keys(raw, CONFIG_KEYS, path.name)
 
     lay = raw.get("layout", {})
     layout = Layout(
@@ -322,13 +384,6 @@ def load_config(path: str | Path) -> Config:
     rt_raw = raw.get("review_table", {})
     defaults = ReviewTableConfig()
     rt_kwargs = {}
-    old = [k for k in RT_OLD_KEYS if k in rt_raw]
-    if old:
-        raise ConfigError(f"[review_table] の書き方が変わりました（{', '.join(old)} は使いません）。"
-                          "config.toml の [review_table] の節を消してください（消せば今の様式の既定値で読みます。"
-                          "既定値は docs/設定項目の一覧.md）。"
-                          "あわせて [review_record] に self_stamp_sides = [\"社内\"] を足してください"
-                          "（社外のレビュー記録表はお客様がすべて押すため）")
     for key in RT_LIST_KEYS:
         if key in rt_raw:
             v = rt_raw[key]
@@ -383,7 +438,7 @@ def load_config(path: str | Path) -> Config:
                                    "review_record", ("side", "round", "pname")),
         checklist=_review_rule(_require(raw, "checklist", "config"), "チェックリスト",
                                "checklist", ("code", "pname", "side", "round")),
-        handler=stamp.get("handler", stamp.get("default_stamper", "")),
+        handler=stamp.get("handler", ""),
         approver=stamp.get("approver", ""),
         department=stamp.get("department", ""),
         stamp_slots=tuple(x for x in STAMP_SLOTS if x in slots),
@@ -397,11 +452,6 @@ def load_config(path: str | Path) -> Config:
 
 
 def _doc_stamp(d: dict) -> DocStampConfig:
-    if not isinstance(d, dict):
-        raise ConfigError("[doc_stamp] の書き方が正しくありません")
-    unknown = [k for k in d if k not in DOC_STAMP_KEYS]
-    if unknown:
-        raise ConfigError(f"[doc_stamp] に使えない項目があります: {unknown}")
     kwargs = {}
     for key, v in d.items():
         if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
@@ -417,8 +467,6 @@ def _doc_stamp(d: dict) -> DocStampConfig:
 
 
 def _stamp_image(d: dict) -> StampImageConfig:
-    if not isinstance(d, dict):
-        raise ConfigError("[stamp_image] の書き方が正しくありません")
     kw = {}
     for key in ("diameter", "line", "dept_size", "date_size", "name_size", "gap", "margin", "shrink_step"):
         if key in d:
@@ -477,6 +525,7 @@ def _rel_dir(value, where: str, quarter: str = "") -> str:
 def load_delivery(path: str | Path, cfg: Config | None = None) -> Delivery:
     path = Path(path).resolve()
     raw = _load_toml(path)
+    _check_keys(raw, DELIVERY_KEYS, path.name)
     base = path.parent
 
     def resolve(p: str) -> Path:

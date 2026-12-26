@@ -1,4 +1,4 @@
-"""config.toml の見本と、見本に載せていない設定の一覧（docs/設定項目の一覧.md）が、コードの既定値と合っているか。"""
+"""設定ファイルの項目名の検証と、config.toml の見本と、見本に載せていない設定の一覧（docs/設定項目の一覧.md）が、コードの既定値と合っているか。"""
 
 import re
 import tempfile
@@ -7,7 +7,8 @@ import unittest
 from dataclasses import asdict
 from pathlib import Path
 
-from nohin.config import DocStampConfig, ExchangeConfig, ReviewTableConfig, StampImageConfig, load_config
+from nohin.config import (ConfigError, DocStampConfig, ExchangeConfig, ReviewTableConfig, StampImageConfig, load_config,
+                          load_delivery)
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE = ROOT / "config.example.toml"
@@ -45,6 +46,75 @@ class DefaultSettingsTest(unittest.TestCase):
             cfg = load_config(p)
         for name, default in SECTIONS.items():
             self.assertEqual(getattr(cfg, name), default)
+
+
+class UnknownKeyTest(unittest.TestCase):
+    """知らない項目は黙って無視せず、どこの何かを示して止める。"""
+
+    def error(self, load, text: str) -> str:
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / ("config.toml" if load is load_config else "delivery.toml")
+            p.write_text(text, encoding="utf-8")
+            with self.assertRaises(ConfigError) as cm:
+                load(p)
+        return str(cm.exception)
+
+    def config_error(self, extra: str) -> str:
+        return self.error(load_config, EXAMPLE.read_text(encoding="utf-8") + "\n" + extra + "\n")
+
+    def test_misspelled_key_in_each_section(self):
+        for name in SECTIONS:
+            self.assertIn(f"[{name}] の xyz", self.config_error(f"[{name}]\nxyz = 1"))
+        out = self.config_error("[exchange]\nsetle_minutes = 5")
+        self.assertIn("config.toml に使えない項目があります", out)
+        self.assertIn("[exchange] の setle_minutes（settle_minutes の書き間違い？）", out)
+
+    def test_missing_header(self):
+        """見出しを書き忘れて一番下に足すと [layout] に入る。どの節の項目かを示す。"""
+        self.assertIn("[layout] の color（[stamp_image] の項目では？", self.config_error('color = "#C00000"'))
+        text = 'handler = "佐藤"\n' + EXAMPLE.read_text(encoding="utf-8")
+        self.assertIn("見出しの外の handler（[stamp] の項目では？", self.error(load_config, text))
+
+    def test_unknown_section(self):
+        self.assertIn("[exchnge]（exchange の書き間違い？）", self.config_error("[exchnge]\nsettle_minutes = 5"))
+
+    def test_old_config_keys(self):
+        """前の版の項目（v0.1.1 の見出し・名前）。無視すると、知らないうちに既定値で動いてしまう。"""
+        self.assertIn("[review_table] の action_labels",
+                      self.config_error('[review_table]\naction_labels = ["処置欄"]'))
+        text = EXAMPLE.read_text(encoding="utf-8").replace('handler = ""', 'default_stamper = "佐藤"', 1)
+        self.assertIn("[stamp] の default_stamper", self.error(load_config, text))
+
+    def test_delivery_lists_all_problems(self):
+        out = self.error(load_delivery, '[delivery]\nname = "x"\nown_teams_root = "own"\n[[projects]]\nname = "案件A"\n'
+                                        'root = "a"\nown_teams_dir = "a"\nallow-multiple = []\n')
+        self.assertIn("delivery.toml に使えない項目があります", out)
+        self.assertIn("[delivery] の own_teams_root", out)
+        self.assertIn("[[projects]]（案件A） の own_teams_dir", out)
+        self.assertIn("allow-multiple（allow_multiple の書き間違い？）", out)
+
+    def test_removed_keys_get_no_suggestion(self):
+        """廃止した項目に、似た名前の別の項目を勧めない（own_teams_root → teams_root にすると、送り先が変わってしまう）。"""
+        out = self.error(load_delivery, '[delivery]\nname = "x"\nown_teams_root = "own"\n[[projects]]\nname = "案件A"\n'
+                                        'root = "a"\nown_teams_dir = "a"\n')
+        old = "\n".join(f'{k} = ["x"]' for k in ("action_labels", "date_labels", "self_stamp_labels",
+                                                 "partner_stamp_labels"))
+        out += self.config_error(f"[review_table]\n{old}")
+        self.assertEqual(out.count("  - "), 6)
+        self.assertNotIn("書き間違い？", out)
+
+    def test_wrong_brackets(self):
+        out = self.error(load_delivery, '[delivery]\nname = "x"\n[projects]\nname = "案件A"\nroot = "a"\n')
+        self.assertIn("[[projects]] の見出しの下に", out)
+
+    def test_delivery_example(self):
+        """見本は、コメントの例を外しても使えない項目で止まらない。"""
+        text = (ROOT / "delivery.example.toml").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "delivery.toml"
+            keys = r"quarter|dest_root|teams_root|dest_dir|teams_dir|name|root|stamp_documents"
+            p.write_text(re.sub(rf"(?m)^# (\[\[projects\]\]$|(?:{keys}) = )", r"\1", text), encoding="utf-8")
+            self.assertEqual(len(load_delivery(p).projects), 5)
 
 
 if __name__ == "__main__":
