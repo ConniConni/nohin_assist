@@ -50,7 +50,7 @@ CL_IN_060 = cl_name("060", "社内", 1, TAG)
 DOC_UR = "単体試験成績書_S.xlsx"
 RV_IN_070 = rv_name("070", "社内", 1, TAG)
 CL_IN_070 = cl_name("070", "社内", 1, TAG)
-# 設計書の変更履歴の版（日付, 版, 担当）
+# 設計書の更新履歴の版（更新日付, Ver, 更新者）
 HISTORY = [("2026/11/20", "1.0", HANDLER), ("2026/12/9", "1.1", HANDLER)]
 
 
@@ -120,7 +120,7 @@ def make_scenario(out: Path, *, planned: bool = False, leftover: bool = False, r
     planned   : 単体の社内レビュー記録表を置かない（未着の行になる）
     leftover  : 納品先に前回の納品の残り（設計の社内レビュー記録表の古い版と、管理表にないファイル）を置く
     return_dir: 取引先が「返却」フォルダに返す設定（config.toml の [exchange] return_mode）にする
-    doc_stamp : ドキュメントを本物の形（設計書の変更履歴・試験の表紙）にし、stamp_documents = true にする。
+    doc_stamp : ドキュメントを本物の形（設計書の更新履歴・試験の表紙）にし、stamp_documents = true にする。
                 070（単体試験の消化）の成績書と社内レビューも足す（11行）
     """
     from tests.doc_dummy import write_design_doc, write_test_cover

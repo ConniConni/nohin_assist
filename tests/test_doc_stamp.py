@@ -1,4 +1,4 @@
-"""stamp でドキュメント本体に押す（設計書の変更履歴・試験の仕様書・成績書の表紙）。"""
+"""stamp でドキュメント本体に押す（設計書の更新履歴・試験の仕様書・成績書の表紙）。"""
 
 import contextlib
 import io
@@ -70,35 +70,42 @@ class HistoryStampTest(DocStampBase):
     def test_stamps_last_version_only(self):
         self.collect()
         out = self.stamp()
-        self.assertIn("変更履歴 2 番目の版 担当", out)
+        self.assertIn("更新履歴 2 番目の版 担当", out)
         res = read_history(self.src(DOC_DESIGN), self.cfg.doc_stamp)
-        pics = placed_pictures(self.src(DOC_DESIGN), "変更履歴")
+        pics = placed_pictures(self.src(DOC_DESIGN), "更新履歴")
         self.assertEqual(len(pics), 1)
         r1, c1, r2, c2 = res.target.stamp.box
         self.assertTrue(r1 <= pics[0].center[0] <= r2 and c1 <= pics[0].center[1] <= c2)
         r = self.rec(DOC_DESIGN)
         self.assertEqual((r.st_self, r.handler, r.stamp_date), ("済", HANDLER, "2026-12-09"))
-        self.assertEqual(r.stamp_sheet, "変更履歴")
+        self.assertEqual(r.stamp_sheet, "更新履歴")
         self.stamp()                                                            # 成績書の仕様書側を写す
         self.assertIn("押すファイル・済にできるファイルがない", self.stamp())   # 二重に押さない
-        self.assertEqual(len(placed_pictures(self.src(DOC_DESIGN), "変更履歴")), 1)
+        self.assertEqual(len(placed_pictures(self.src(DOC_DESIGN), "更新履歴")), 1)
 
     def test_clip_stamp_counts_as_stamped(self):
         frames = write_design_doc(self.src(DOC_DESIGN), HISTORY, pattern=2)["frames"]
-        put_stamps(self.src(DOC_DESIGN), "変更履歴", [frames[1]])
+        put_stamps(self.src(DOC_DESIGN), "更新履歴", [frames[1]])
         self.collect()
         out = self.stamp("list")
         self.assertIn("済にできる", out)
         self.stamp()
         self.assertEqual(self.rec(DOC_DESIGN).st_self, "済")
-        self.assertEqual(len(placed_pictures(self.src(DOC_DESIGN), "変更履歴")), 1)
+        self.assertEqual(len(placed_pictures(self.src(DOC_DESIGN), "更新履歴")), 1)
+
+    def test_mark_on_second_row_counts_as_stamped(self):
+        """結合されていない捺印欄の、2行目に中心がある印影も押してあるとみなす。"""
+        r1, c1, r2, c2 = write_design_doc(self.src(DOC_DESIGN), HISTORY)["frames"][1]
+        put_stamps(self.src(DOC_DESIGN), "更新履歴", [(r2, c1, r2, c2)], size_pt=8)
+        self.collect()
+        self.assertIn("済にできる", self.stamp("list"))
 
     def test_new_version_after_redo(self):
         """納品後に版を足して日付を入れる →「やり直し」自社捺印から → 新しい版に押す。"""
         self.collect()
         self.stamp()
         write_design_doc(self.src(DOC_DESIGN), HISTORY + [("2026/12/20", "1.2", HANDLER)], pattern=2)
-        put_stamps(self.src(DOC_DESIGN), "変更履歴",
+        put_stamps(self.src(DOC_DESIGN), "更新履歴",
                    [read_history(self.src(DOC_DESIGN), self.cfg.doc_stamp).versions[1].stamp.box])
         self.collect()
         self.assertEqual(self.rec(DOC_DESIGN).st_self, "済")
@@ -109,9 +116,9 @@ class HistoryStampTest(DocStampBase):
         ws.cell(row, hm["やり直し"], "自社捺印から")
         wb.save(load_delivery(self.dfile, self.cfg).manifest_path)
         out = self.stamp()
-        self.assertIn("変更履歴 3 番目の版 担当", out)
+        self.assertIn("更新履歴 3 番目の版 担当", out)
         self.assertEqual((self.rec(DOC_DESIGN).st_self, self.rec(DOC_DESIGN).stamp_date), ("済", "2026-12-20"))
-        self.assertEqual(len(placed_pictures(self.src(DOC_DESIGN), "変更履歴")), 2)
+        self.assertEqual(len(placed_pictures(self.src(DOC_DESIGN), "更新履歴")), 2)
 
     def test_project_without_stamp_documents(self):
         d = self.root / "delivery.toml"
@@ -121,14 +128,14 @@ class HistoryStampTest(DocStampBase):
         self.assertNotIn("押すドキュメント", out)
         self.assertIn("ドキュメント（手で押す。", out)
         self.stamp()
-        self.assertEqual(placed_pictures(self.src(DOC_DESIGN), "変更履歴"), [])
+        self.assertEqual(placed_pictures(self.src(DOC_DESIGN), "更新履歴"), [])
         self.assertEqual(self.rec(DOC_DESIGN).st_self, "未")
 
     def test_missing_label_is_manual(self):
         write_design_doc(self.src(DOC_DESIGN), HISTORY, stamp_label="担当者印")
         self.collect()
         out = self.stamp("list")
-        self.assertIn("手で押す: 変更履歴（日付と同じ行の右に「担当」のラベルがない）", out)
+        self.assertIn("手で押す: 更新履歴（更新日付の右上に「担当」のラベルがない）", out)
 
 
 @needs_pil
@@ -221,7 +228,7 @@ class CoverStampTest(DocStampBase):
         write_test_cover(self.src(DOC_UT), created=None)
         self.collect()
         out = self.stamp("list")
-        self.assertIn("まだ押せない: 仕様書側 作成（作成日が入っていない）", out)
+        self.assertIn("まだ押せない: 仕様書側 作成（変更履歴の日付が入っていない）", out)
 
 
 if __name__ == "__main__":

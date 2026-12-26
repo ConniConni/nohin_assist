@@ -99,21 +99,23 @@ class DocStampConfig:
 
     押すのは delivery.toml の [[projects]] で stamp_documents = true の案件だけ。
     """
-    # 設計書: 変更履歴の、日付が入っている最後の版の「担当」に押す
+    # 設計書: 更新履歴の、更新日付が入っている最後の版の「担当」に押す
     history_docs: tuple[str, ...] = ("機能設計書",)
-    history_sheet_names: tuple[str, ...] = ("変更履歴",)
-    history_date_labels: tuple[str, ...] = ("日付",)
+    history_sheet_names: tuple[str, ...] = ("更新履歴",)
+    history_date_labels: tuple[str, ...] = ("更新日付",)
     history_stamp_labels: tuple[str, ...] = ("担当",)
     # 試験の仕様書・成績書: 表紙の仕様書側・成績書側の「作成」（と「承認」）に押す
     spec_docs: tuple[str, ...] = ("単体試験仕様書", "結合試験仕様書")
     report_docs: tuple[str, ...] = ("単体試験成績書", "結合試験成績書")
     approve_docs: tuple[str, ...] = ("単体試験仕様書", "単体試験成績書")  # 承認の欄も自社が押す文書
-    spec_headings: tuple[str, ...] = ("UD仕様書", "SD仕様書")
-    report_headings: tuple[str, ...] = ("UD成績書", "SD成績書")
+    spec_headings: tuple[str, ...] = ("テスト仕様書",)
+    report_headings: tuple[str, ...] = ("テスト成績書",)
     create_labels: tuple[str, ...] = ("作成",)
     review_labels: tuple[str, ...] = ("審査",)
     approve_labels: tuple[str, ...] = ("承認",)
-    created_date_labels: tuple[str, ...] = ("作成日",)
+    # 日付は「変更履歴」シートの表の、日付の見出しの下（1行目）を読む
+    created_sheet_names: tuple[str, ...] = ("変更履歴",)
+    created_date_labels: tuple[str, ...] = ("日付",)
 
     @property
     def doc_names(self) -> tuple[str, ...]:
@@ -412,7 +414,8 @@ def _doc_stamp(d: dict) -> DocStampConfig:
         kwargs[key] = tuple(v)
     out = DocStampConfig(**kwargs)
     for key in ("history_sheet_names", "history_date_labels", "history_stamp_labels", "spec_headings",
-                "report_headings", "create_labels", "approve_labels", "created_date_labels"):
+                "report_headings", "create_labels", "approve_labels", "created_sheet_names",
+                "created_date_labels"):
         if not getattr(out, key):
             raise ConfigError(f"doc_stamp.{key} が空です")
     return out

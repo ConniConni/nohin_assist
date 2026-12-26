@@ -248,18 +248,18 @@ def cmd_inspect(args) -> int:
 
 
 def _print_doc_forms(path: Path, cfg) -> None:
-    """ドキュメント本体の捺印欄（設計書の変更履歴・試験の表紙）が見つかれば、探した結果を出す。"""
+    """ドキュメント本体の捺印欄（設計書の更新履歴・試験の表紙）が見つかれば、探した結果を出す。"""
     from .doc_forms import read_cover, read_history
 
     ds = cfg.doc_stamp
     hist, cover = read_history(path, ds), read_cover(path, ds)
-    if hist.readable and hist.sheet and (hist.versions or not cover.sides):  # 試験の変更履歴には版の表がない
-        print(f"変更履歴（設計書）: シート「{hist.sheet}」、版 {len(hist.versions)} つ")
+    if hist.readable and hist.sheet and (hist.versions or not cover.sides):
+        print(f"更新履歴（設計書）: シート「{hist.sheet}」、版 {len(hist.versions)} つ")
         for i, v in enumerate(hist.versions, start=1):
             box = f"{v.stamp.role} {range_label(v.stamp.label)} → 枠 {range_label(v.stamp.box)}" if v.stamp else "枠なし"
             mark = "  ← 押す版" if v is hist.target else ""
             when = v.date.isoformat() if v.date else (f"日付として読めない「{v.raw}」" if v.raw else "日付なし")
-            print(f"  {i} 番目: 日付 {range_label(v.label)}（{when}） {box}"
+            print(f"  {i} 番目: 更新日付 {range_label(v.label)}（{when}） {box}"
                   f"{'（' + v.problem + '）' if v.problem else ''}{mark}")
         for why, what in ((hist.manual, "手で押す"), (hist.waiting, "まだ押せない")):
             if why:
@@ -273,7 +273,7 @@ def _print_doc_forms(path: Path, cfg) -> None:
                 print(f"    {role}: ラベル {range_label(fr.label)} → 枠 {range_label(fr.box)}（{state}）")
         if cover.date_label:
             when = cover.date.isoformat() if cover.date else f"日付として読めない「{cover.date_raw}」"
-            print(f"  作成日: ラベル {range_label(cover.date_label)}（{when}）")
+            print(f"  日付（変更履歴）: 見出し {range_label(cover.date_label)}（{when}）")
         for why, what in ((cover.manual, "手で押す"), (cover.waiting, "まだ押せない")):
             if why:
                 print(f"  {what}: {why}")

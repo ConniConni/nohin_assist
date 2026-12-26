@@ -281,18 +281,19 @@ header_search_rows = 200                            # 見出し行を探す範�
 # 見つからない・2つ以上見つかるときは押さずに、stamp の一覧に「手で押す（理由）」と出す。
 # 実物がどう読めるかは bin\inspect.bat にファイルをドロップして確かめる。
 [doc_stamp]
-# 設計書: 変更履歴の、日付が入っている最後の版の「担当」の枠に、担当者（[stamp] handler）の名前で押す
+# 設計書: 更新履歴の、更新日付が入っている最後の版の「担当」の枠に、担当者（[stamp] handler）の名前で押す
 history_docs = ["機能設計書"]          # documents の name
-history_sheet_names = ["変更履歴"]
-history_date_labels = ["日付"]         # 版の始まりのラベル。右のセルの日付で押す
-history_stamp_labels = ["担当"]        # 日付と同じ行の右にある、捺印欄のラベル
-# 試験の仕様書・成績書: 表紙の見出しの下の「作成」（担当者）と「承認」（承認者）の枠に、変更履歴の作成日で押す
+history_sheet_names = ["更新履歴"]
+history_date_labels = ["更新日付"]     # 版ごとに1つのラベル。右のセルの日付で押す
+history_stamp_labels = ["担当"]        # 版の1行目（Ver の行）の右にある、捺印欄のラベル。その下の2行分が枠
+# 試験の仕様書・成績書: 表紙の見出しの下の「作成」（担当者）と「承認」（承認者）の枠に、変更履歴の日付で押す
 spec_docs = ["単体試験仕様書", "結合試験仕様書"]
 report_docs = ["単体試験成績書", "結合試験成績書"]   # 成績書側に押し、仕様書側が空なら対の仕様書の印影をコピーする
 approve_docs = ["単体試験仕様書", "単体試験成績書"]  # 承認の枠も自社が押す文書（結合は取引先が押す）
-spec_headings = ["UD仕様書", "SD仕様書"]
-report_headings = ["UD成績書", "SD成績書"]
+spec_headings = ["テスト仕様書"]     # 捺印欄の見出し（表紙の文書名「UD仕様書」などではない）
+report_headings = ["テスト成績書"]
 create_labels = ["作成"]
 review_labels = ["審査"]               # 押さない（斜線も消さない）
 approve_labels = ["承認"]
-created_date_labels = ["作成日"]       # シートに1つだけのラベル。右のセルの日付を読む
+created_sheet_names = ["変更履歴"]     # 日付を読むシート
+created_date_labels = ["日付"]         # 表の見出し。すぐ下のセル（表の1行目）の日付を読む

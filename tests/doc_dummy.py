@@ -1,10 +1,11 @@
-"""ドキュメント本体のダミー: 設計書の変更履歴と、試験の仕様書・成績書の表紙（stamp・inspect のテスト用）。
+"""ドキュメント本体のダミー: 設計書の更新履歴と、試験の仕様書・成績書の表紙（stamp・inspect のテスト用）。
 
-ヒアリング（docs/様式ヒアリングシート.txt）で聞いた形をまねる。位置は top・left でずらせる。
-- 変更履歴: 1つの版は3行（左に 日付／版／担当 のラベル｜記入欄、右に 担当（①）か 承認｜審査｜担当（②）の
-  ラベルと、その下2行分の捺印欄）。版と版のあいだに空行はない。
-- 表紙: 仕様書側・成績書側の見出しの下に 作成｜審査｜承認 のラベル、その下に3行分の枠。審査の枠には斜線の罫線。
-  日付は「変更履歴」シートの「作成日」のラベルの右。
+実物の形（docs/様式ヒアリングシート.txt、2026-12-26 に聞き直したもの）をまねる。位置は top・left でずらせる。
+- 更新履歴: 1つの版は4行（左に Ver／更新日付／更新者／更新シート のラベル｜記入欄、右の1行目に 担当（①）か
+  承認｜審査｜担当（②）のラベルと、その下2行分の捺印欄）。版と版のあいだに空行はない。
+- 表紙: 左に テスト成績書、右に テスト仕様書 の見出し、その下に 承認｜審査｜作成 のラベルと枠。審査の枠には斜線の罫線。
+  上のほうの大きな結合セルに、文書名（UD仕様書 など）がある。
+- 試験の変更履歴: 3行目が見出し（No.｜日付｜Ver｜…）、4行目から記入。
 """
 
 from __future__ import annotations
@@ -46,11 +47,11 @@ def _slash(ws, r1, c1, r2, c2):
             ws.cell(r, c).border = SLASH
 
 
-# ---------------------------------------------------------------- 設計書の変更履歴
+# ---------------------------------------------------------------- 設計書の更新履歴
 
-def write_design_doc(p: Path, versions, *, pattern: int = 1, top: int = 5, left: int = 2, blank_after: int = 0,
-                     stamp_label: str = "担当", sheet: str = "変更履歴") -> dict:
-    """versions: [(日付, 版, 担当), ...]。日付は文字か date か None。
+def write_design_doc(p: Path, versions, *, pattern: int = 1, top: int = 1, left: int = 1, blank_after: int = 0,
+                     stamp_label: str = "担当", sheet: str = "更新履歴", merged: bool = False) -> dict:
+    """versions: [(更新日付, Ver, 更新者), ...]。更新日付は文字か date か None。merged は捺印欄の2行を結合するか。
 
     返す値: 版ごとの「担当」の捺印欄の範囲（(min_row, min_col, max_row, max_col)）のリスト（"frames"）と、
     パターン②の承認・審査の欄（"partner"）。
@@ -60,21 +61,21 @@ def write_design_doc(p: Path, versions, *, pattern: int = 1, top: int = 5, left:
     wb.active.title = "表紙"
     wb.active["B2"] = p.stem
     ws = wb.create_sheet(sheet)
-    ws.cell(max(top - 2, 1), left, "変更履歴")
     frames, partner = [], []
     rows = list(versions) + [(None, "", "")] * blank_after
-    right = left + 4
     for i, (when, ver, who) in enumerate(rows):
-        r = top + 3 * i
-        for k, (lab, val) in enumerate((("日付", when), ("版", ver), ("担当", who))):
+        r = top + 4 * i
+        for k, (lab, val) in enumerate((("Ver", ver), ("更新日付", when), ("更新者", who), ("更新シート", None))):
             ws.cell(r + k, left, lab)
-            _merge(ws, r + k, left + 1, r + k, left + 2, val if val not in ("", None) else None)
+            if val not in ("", None):
+                ws.cell(r + k, left + 1, val)
         labels = [stamp_label] if pattern == 1 else ["承認", "審査", stamp_label]
         for j, lab in enumerate(labels):
-            c = right + 2 * j
-            _merge(ws, r, c, r, c + 1, lab)
-            _merge(ws, r + 1, c, r + 2, c + 1)
-            box = (r + 1, c, r + 2, c + 1)
+            c = left + 2 + j
+            ws.cell(r, c, lab)
+            box = (r + 1, c, r + 2, c)
+            if merged:
+                _merge(ws, *box)
             (frames if lab == stamp_label else partner).append(box)
     wb.save(p)
     return {"frames": frames, "partner": partner}
@@ -82,11 +83,12 @@ def write_design_doc(p: Path, versions, *, pattern: int = 1, top: int = 5, left:
 
 # ---------------------------------------------------------------- 試験の表紙
 
-def write_test_cover(p: Path, *, level: str = "UD", report: bool = False, top: int = 4, left: int = 2,
-                     created="2026/12/9", leftover: bool = False, extra_created: bool = False,
-                     report_heading: bool = True) -> dict:
+def write_test_cover(p: Path, *, level: str = "UD", report: bool = False, down: int = 0, right: int = 0,
+                     created="2026/12/9", leftover: bool = False, two_date_headers: bool = False,
+                     report_heading: bool = True, title_cells: bool = False, merged: bool = True) -> dict:
     """試験の仕様書（report=False）か成績書（report=True）の表紙。level は UD（単体）か SD（結合）。
 
+    down・right は実物の番地（見出しが L45:AC45 と AE45:AV45）からのずれ。title_cells は文書名を1つのセルに分けて書く。
     仕様書は成績書側の枠すべてに斜線。成績書は審査だけに斜線（leftover=True なら作成・承認にも消し忘れの斜線）。
     返す値: {("仕様書側"|"成績書側", "作成"|"審査"|"承認"): 枠の範囲}
     """
@@ -94,27 +96,46 @@ def write_test_cover(p: Path, *, level: str = "UD", report: bool = False, top: i
     wb = Workbook()
     ws = wb.active
     ws.title = "表紙"
-    ws.cell(max(top - 2, 1), left, p.stem)
+
+    def put(r1, c1, r2, c2, value=None):
+        _merge(ws, r1 + down, c1 + right, r2 + down, c2 + right, value)
+
+    title = ["○○システム", "△△サブシステム", "□□アイテム", level + ("成績書" if report else "仕様書")]
+    if title_cells:
+        for i, text in enumerate(title):
+            put(8 + 3 * i, 9, 10 + 3 * i, 42, text)
+    else:
+        put(8, 9, 21, 42, "\n".join(title))         # I8:AP21
+    put(30, 22, 31, 25, "Ver.")                      # V30:Y31
+    put(30, 26, 31, 30, "1.00")                      # Z30:AD31
+    put(34, 16, 34, 35, "株式会社○○")              # P34:AI34
+    put(35, 14, 35, 25, "開発部")                    # N35:Y35
+    put(35, 26, 35, 35, "第一課")                    # Z35:AI35
     boxes = {}
-    for k, (side, heading) in enumerate((("仕様書側", f"{level}仕様書"), ("成績書側", f"{level}成績書"))):
-        c0 = left + 6 * k
+    for side, heading, c0 in (("成績書側", "テスト成績書", 12), ("仕様書側", "テスト仕様書", 31)):   # L45・AE45
         if side == "成績書側" and not report_heading:
             continue
-        _merge(ws, top, c0, top, c0 + 5, heading)
-        for j, role in enumerate(("作成", "審査", "承認")):
-            c = c0 + 2 * j
-            _merge(ws, top + 1, c, top + 1, c + 1, role)
-            _merge(ws, top + 2, c, top + 4, c + 1)
-            box = (top + 2, c, top + 4, c + 1)
+        put(45, c0, 45, c0 + 17, heading)
+        for j, role in enumerate(("承認", "審査", "作成")):
+            c = c0 + 6 * j
+            put(46, c, 46, c + 5, role)
+            if merged:
+                put(47, c, 50, c + 5)
+            box = (47 + down, c + right, 50 + down, c + 5 + right)
             boxes[(side, role)] = box
             slashed = (role == "審査" or (side == "成績書側" and (not report or leftover)))
             if slashed:
                 _slash(ws, *box)
     hist = wb.create_sheet("変更履歴")
-    hist["B2"], hist["C2"] = "作成日", created
-    hist["B4"], hist["C4"] = "版", "1.0"
-    if extra_created:
-        hist["B6"], hist["C6"] = "作成日", created
+    _merge(hist, 1, 1, 1, 7, "<変更履歴>")
+    for c, text in enumerate(("No.", "日付", "Ver", "担当者", "Page", "変更内容", "備考"), start=1):
+        hist.cell(3, c, text)
+    for c, val in enumerate((1, created, "1.00", "佐藤", "-", "新規作成"), start=1):
+        hist.cell(4, c, val)
+    if two_date_headers:
+        hist["J3"] = "日付"
+    items = wb.create_sheet("試験項目")               # 日付を読むシートではない
+    items["B2"], items["B3"] = "日付", "2020/1/1"
     wb.save(p)
     return boxes
 

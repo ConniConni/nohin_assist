@@ -1,8 +1,8 @@
 """② 自社捺印（stamp）: 社内レビュー記録表と、ドキュメント本体の捺印欄に印影の画像を貼る。
 
 ドキュメント本体（delivery.toml で stamp_documents = true の案件だけ。探し方は nohin/doc_forms.py）:
-- 設計書: 変更履歴の、日付が入っている最後の版の「担当」に、担当者の名前・その版の日付で押す
-- 試験の仕様書: 表紙の仕様書側の「作成」（単体は「承認」も）に、作成日で押す
+- 設計書: 更新履歴の、更新日付が入っている最後の版の「担当」に、担当者の名前・その版の日付で押す
+- 試験の仕様書: 表紙の仕様書側の「作成」（単体は「承認」も）に、変更履歴の日付で押す
 - 試験の成績書: 表紙の成績書側の「作成」（単体は「承認」も）に押す。作成・承認の枠に消し忘れの斜線があれば消す。
   仕様書側が空なら、対の仕様書（同じ案件・ファイル名の「_」から後ろが同じ）の仕様書側の印影を、同じ大きさで写す
 
@@ -57,7 +57,7 @@ CAT_MANUAL = "手動"
 CAT_CHECK = "要確認"
 CAT_EXCLUDE = "除外"
 
-FORM_RV, FORM_HISTORY, FORM_COVER = "記録表", "変更履歴", "表紙"
+FORM_RV, FORM_HISTORY, FORM_COVER = "記録表", "更新履歴", "表紙"
 ROLE_HANDLER = "担当"
 HANDLER_ROLES = (SLOT_CONFIRM, ROLE_HANDLER, ROLE_CREATE)       # 担当者（[stamp] handler・管理表の「対応者」）の名前で押す欄
 APPROVER_ROLES = (SLOT_CHANGE, SLOT_APPROVAL, ROLE_APPROVE)     # 承認者（[stamp] approver・管理表の「承認者」）の名前で押す欄
@@ -289,15 +289,15 @@ def _history_plan(r: Record, src: Path, cfg) -> Plan:
         return Plan(r, CAT_BLOCKED, note=res.error)
     p = Plan(r, "", sheet=res.sheet, form=FORM_HISTORY)
     if res.manual:
-        p.manual.append(f"変更履歴（{res.manual}）")
+        p.manual.append(f"更新履歴（{res.manual}）")
         return p
     if res.waiting:
-        p.waiting.append(f"変更履歴（{res.waiting}）")
+        p.waiting.append(f"更新履歴（{res.waiting}）")
         return p
     v = res.target
     p.approval, p.approval_date = v.stamp.box, v.date
     centers = [x.center for x in placed_pictures(src, res.sheet)]
-    _judge_frame(p, ROLE_HANDLER, f"変更履歴 {res.target_no} 番目の版", v.stamp, v.date, _doc_names(r, cfg), centers)
+    _judge_frame(p, ROLE_HANDLER, f"更新履歴 {res.target_no} 番目の版", v.stamp, v.date, _doc_names(r, cfg), centers)
     return p
 
 
@@ -527,7 +527,7 @@ def _verify(src: Path, p: Plan, before: int, cfg) -> str:
     if p.form == FORM_HISTORY:
         res = read_history(src, cfg.doc_stamp)
         if not res.readable or res.sheet != p.sheet:
-            return "貼ったあとのファイルで変更履歴を読めない"
+            return "貼ったあとのファイルで更新履歴を読めない"
     elif p.form == FORM_COVER:
         res = read_cover(src, cfg.doc_stamp)
         if not res.readable or res.sheet != p.sheet:

@@ -3,10 +3,10 @@
 セルの番地は決め打ちにしない。見出し・ラベルを探して、その下の結合セルを枠にする（config.toml の [doc_stamp]）。
 見つからない・2つ以上見つかるときは推測せず、manual（手で押す理由）を返す。
 
-- 設計書の「変更履歴」: 1つの版は「日付」のラベルから始まる。同じ行で日付の記入欄より右にある「担当」の下が捺印欄。
-  日付が入っている最後の版に、その版の日付で押す。
-- 試験の仕様書・成績書の表紙: 仕様書側・成績書側の見出し（UD仕様書 など）の下に「作成｜審査｜承認」のラベルが並び、
-  ラベルの下が枠。日付は「作成日」のラベル（ブックに1つだけ）の右のセル。枠の斜線はセルの罫線で見分ける。
+- 設計書の「更新履歴」: 1つの版は、左に Ver／更新日付／更新者／更新シート のラベルと記入欄が縦に並び、
+  右の1行目（Ver の行）に「担当」のラベル、その下の2行分が捺印欄。更新日付が入っている最後の版に、その日付で押す。
+- 試験の仕様書・成績書の表紙: 「テスト仕様書」「テスト成績書」の見出しの下に「承認｜審査｜作成」のラベルが並び、
+  ラベルの下が枠。日付は「変更履歴」シートの表の、「日付」の見出しのすぐ下のセル。枠の斜線はセルの罫線で見分ける。
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ SIDE_SPEC = "仕様書側"
 SIDE_REPORT = "成績書側"
 ROLE_CREATE, ROLE_REVIEW, ROLE_APPROVE = "作成", "審査", "承認"
 COVER_SEARCH_ROWS = 10   # 見出しの下でラベルを探す行数
+HISTORY_BOX_ROWS = 2     # 設計書の捺印欄の行数（セルが結合されていないとき）
 
 
 @dataclass
@@ -33,13 +34,13 @@ class Frame:
     role: str                  # 担当 / 作成 / 審査 / 承認
     label: CellRange
     box: CellRange
-    text: str = ""             # 枠の左上のセルの文字
+    text: str = ""             # 枠の中の文字（最初に見つかったもの）
     diagonal: bool = False     # 枠のセルに罫線の斜線がある
 
 
 @dataclass
 class Version:
-    label: CellRange           # 「日付」のラベル
+    label: CellRange           # 「更新日付」のラベル
     raw: str                   # 日付の記入欄の文字
     date: dt.date | None
     stamp: Frame | None = None
@@ -116,9 +117,13 @@ class _Sheet:
     def below(self, rng: CellRange) -> CellRange:
         return self.merged.of(rng[2] + 1, rng[1])
 
-    def frame(self, role: str, label: CellRange) -> Frame:
+    def frame(self, role: str, label: CellRange, rows: int = 1) -> Frame:
+        """ラベルの下の枠。結合セルならその範囲、1行しかなければラベルの幅で rows 行分。"""
         box = self.below(label)
-        return Frame(role=role, label=label, box=box, text=_text(self.value(box[0], box[1])),
+        if box[0] == box[2]:
+            box = (box[0], min(box[1], label[1]), box[0] + rows - 1, max(box[3], label[3]))
+        texts = (_text(self.value(r, c)) for r in range(box[0], box[2] + 1) for c in range(box[1], box[3] + 1))
+        return Frame(role=role, label=label, box=box, text=next((x for x in texts if x), ""),
                      diagonal=self.has_diagonal(box))
 
     def has_diagonal(self, box: CellRange) -> bool:
@@ -150,7 +155,7 @@ def _sheets(wb) -> list:
     return [ws for ws in wb.worksheets if hasattr(ws, "iter_rows") and hasattr(ws, "merged_cells")]
 
 
-# ---------------------------------------------------------------- 設計書の変更履歴
+# ---------------------------------------------------------------- 設計書の更新履歴
 
 def read_history(path: str | Path, cfg: DocStampConfig) -> HistoryResult:
     path = Path(path)
@@ -162,10 +167,10 @@ def read_history(path: str | Path, cfg: DocStampConfig) -> HistoryResult:
         names = {norm(x) for x in cfg.history_sheet_names}
         found = [ws for ws in _sheets(wb) if norm(ws.title) in names]
         if not found:
-            res.manual = f"変更履歴のシートが見つからない（{'・'.join(cfg.history_sheet_names)}）"
+            res.manual = f"更新履歴のシートが見つからない（{'・'.join(cfg.history_sheet_names)}）"
             return res
         if len(found) > 1:
-            res.manual = f"変更履歴のシートが2つ以上ある（{'・'.join(ws.title for ws in found)}）"
+            res.manual = f"更新履歴のシートが2つ以上ある（{'・'.join(ws.title for ws in found)}）"
             return res
         sh = _Sheet(found[0])
         res.sheet = sh.ws.title
@@ -178,37 +183,38 @@ def read_history(path: str | Path, cfg: DocStampConfig) -> HistoryResult:
 def _read_versions(sh: _Sheet, res: HistoryResult, cfg: DocStampConfig) -> None:
     labels = sorted(sh.find(cfg.history_date_labels))
     if not labels:
-        res.manual = f"変更履歴に「{'・'.join(cfg.history_date_labels)}」のラベルが見つからない"
+        res.manual = f"更新履歴に「{'・'.join(cfg.history_date_labels)}」のラベルが見つからない"
         return
     stamp_labels = sh.find(cfg.history_stamp_labels)
     for i, lab in enumerate(labels):
         cell = sh.right_of(lab)
         raw = _text(sh.value(cell[0], cell[1]))
         v = Version(label=lab, raw=raw, date=parse_date(sh.value(cell[0], cell[1])) if raw else None)
-        same_row = [x for x in stamp_labels if x[0] == lab[0] and x[1] > cell[3]]
-        if not same_row:
-            v.problem = f"日付と同じ行の右に「{'・'.join(cfg.history_stamp_labels)}」のラベルがない"
-        elif len(same_row) > 1:
-            v.problem = f"日付と同じ行の右に「{'・'.join(cfg.history_stamp_labels)}」のラベルが2つ以上ある"
+        # 「担当」は版の1行目（Ver の行）にあり、更新日付より上。前の版の更新日付より下で探す
+        own = [x for x in stamp_labels
+               if (labels[i - 1][0] if i else 0) < x[0] <= lab[0] and x[1] > cell[3]]
+        if not own:
+            v.problem = f"更新日付の右上に「{'・'.join(cfg.history_stamp_labels)}」のラベルがない"
+        elif len(own) > 1:
+            v.problem = f"更新日付の右上に「{'・'.join(cfg.history_stamp_labels)}」のラベルが2つ以上ある"
         else:
-            v.stamp = sh.frame("担当", same_row[0])
-            nxt = labels[i + 1][0] if i + 1 < len(labels) else None
-            if v.stamp.box == v.stamp.label or v.stamp.box[0] <= v.stamp.label[2]:
-                v.problem = "担当のラベルの下に枠がない"
-            elif nxt is not None and v.stamp.box[2] >= nxt:
-                v.problem = "担当の枠が次の版の行にかかっている"
+            v.stamp = sh.frame("担当", own[0], rows=HISTORY_BOX_ROWS)
         res.versions.append(v)
+    for v, nxt in zip(res.versions, res.versions[1:]):
+        # 次の版の始まりは「担当」の行（なければ更新日付の行）
+        if v.stamp and v.stamp.box[2] >= (nxt.stamp.label if nxt.stamp else nxt.label)[0]:
+            v.problem = "担当の枠が次の版の行にかかっている"
 
     dated = [v for v in res.versions if v.date]
     if not dated:
         bad = [v for v in res.versions if v.raw]
-        res.waiting = "日付が読めない" if bad else "日付が入っていない"
+        res.waiting = "更新日付が読めない" if bad else "更新日付が入っていない"
         return
     res.target = dated[-1]
     after = res.versions[res.versions.index(res.target) + 1:]
     unreadable = [v for v in after if v.raw]
     if unreadable:
-        res.waiting = f"{res.versions.index(unreadable[0]) + 1} 番目の版の日付が読めない（「{unreadable[0].raw}」）"
+        res.waiting = f"{res.versions.index(unreadable[0]) + 1} 番目の版の更新日付が読めない（「{unreadable[0].raw}」）"
     elif res.target.problem:
         res.manual = res.target.problem
 
@@ -233,12 +239,14 @@ def read_cover(path: str | Path, cfg: DocStampConfig) -> CoverResult:
 def _read_cover(sheets: list[_Sheet], res: CoverResult, cfg: DocStampConfig) -> None:
     hits = []
     for sh in sheets:
-        spec, report = sh.find(cfg.spec_headings), sh.find(cfg.report_headings)
+        spec, report = (_headings(sh, x, cfg) for x in (cfg.spec_headings, cfg.report_headings))
         if spec or report:
             hits.append((sh, spec, report))
     if not hits:
         res.manual = f"表紙の見出しが見つからない（{'・'.join(cfg.spec_headings + cfg.report_headings)}）"
         return
+    # 同じ文字がほかのシートにもあるときは、見出しの下に作成などのラベルがあるシートだけにする
+    hits = [h for h in hits if any(_role_labels(h[0], x, cfg)[0] for x in h[1] + h[2])] or hits
     if len(hits) > 1:
         res.manual = f"表紙の見出しが2つ以上のシートにある（{'・'.join(h[0].ws.title for h in hits)}）"
         return
@@ -257,42 +265,56 @@ def _read_cover(sheets: list[_Sheet], res: CoverResult, cfg: DocStampConfig) -> 
         res.sides[side] = cs
 
 
-def _read_side(sh: _Sheet, cs: CoverSide, cfg: DocStampConfig) -> str:
-    """見出しの列の中で、見出しの下の行から 作成・審査・承認 のラベルを探す。問題があれば理由を返す。"""
-    top, c1, bottom, c2 = cs.heading
+def _headings(sh: _Sheet, labels, cfg: DocStampConfig) -> list[CellRange]:
+    """捺印欄の見出し。同じ文字がほかにもあるとき（文書名など）は、下に作成などのラベルがあるものだけにする。"""
+    found = sh.find(labels)
+    return [x for x in found if _role_labels(sh, x, cfg)[0]] or found
+
+
+def _role_labels(sh: _Sheet, heading: CellRange, cfg: DocStampConfig) -> tuple[int, dict[str, list[CellRange]]]:
+    """見出しの列の中で、見出しの下にある最初のラベルの行と、その行の 作成・審査・承認 のラベル。なければ行は 0。"""
+    _, c1, bottom, c2 = heading
     roles = ((ROLE_CREATE, cfg.create_labels), (ROLE_REVIEW, cfg.review_labels), (ROLE_APPROVE, cfg.approve_labels))
     found = {role: [x for x in sh.find(labels) if c1 <= x[1] <= c2 and bottom < x[0] <= bottom + COVER_SEARCH_ROWS]
              for role, labels in roles if labels}
-    rows = sorted({x[0] for xs in found.values() for x in xs})
-    if not rows:
+    row = min((x[0] for xs in found.values() for x in xs), default=0)
+    return row, {role: [x for x in xs if x[0] == row] for role, xs in found.items()}
+
+
+def _read_side(sh: _Sheet, cs: CoverSide, cfg: DocStampConfig) -> str:
+    """見出しの列の中で、見出しの下の行から 作成・審査・承認 のラベルを探す。問題があれば理由を返す。"""
+    row, found = _role_labels(sh, cs.heading, cfg)
+    if not row:
         return f"{cs.side}の見出しの下に「{'・'.join(cfg.create_labels)}」などのラベルが見つからない"
-    row = rows[0]
-    for role, xs in found.items():
-        here = [x for x in xs if x[0] == row]
+    for role, here in found.items():
         if len(here) > 1:
             return f"{cs.side}の「{role}」のラベルが2つ以上ある"
         if here:
-            fr = sh.frame(role, here[0])
-            if fr.box == fr.label or fr.box[0] <= fr.label[2]:
-                return f"{cs.side}の「{role}」のラベルの下に枠がない"
-            cs.frames[role] = fr
+            if sh.below(here[0])[:2] == sh.below(here[0])[2:] and here[0][1] != here[0][3]:
+                return f"{cs.side}の「{role}」のラベルの下のセルが結合されておらず、枠の範囲が決まらない"
+            cs.frames[role] = sh.frame(role, here[0])
     if ROLE_CREATE not in cs.frames:
         return f"{cs.side}に「{'・'.join(cfg.create_labels)}」のラベルが見つからない"
     return ""
 
 
 def _read_created_date(sheets: list[_Sheet], res: CoverResult, cfg: DocStampConfig) -> None:
-    found = [(sh, x) for sh in sheets for x in sh.find(cfg.created_date_labels)]
-    if not found:
-        res.manual = res.manual or f"「{'・'.join(cfg.created_date_labels)}」のラベルが見つからない"
-        return
-    if len(found) > 1:
-        res.manual = res.manual or f"「{'・'.join(cfg.created_date_labels)}」のラベルが2つ以上ある"
+    """「変更履歴」シートの表の、「日付」の見出しのすぐ下のセルを読む。"""
+    names = {norm(x) for x in cfg.created_sheet_names}
+    label = "・".join(cfg.created_date_labels)
+    here = [sh for sh in sheets if norm(sh.ws.title) in names]
+    found = [(sh, x) for sh in here for x in sh.find(cfg.created_date_labels)]
+    if len(found) != 1:
+        if not here:
+            why = f"「{'・'.join(cfg.created_sheet_names)}」のシートが見つからない"
+        else:
+            why = f"変更履歴の「{label}」の見出しが{'2つ以上ある' if found else '見つからない'}"
+        res.manual = res.manual or why
         return
     sh, lab = found[0]
-    cell = sh.right_of(lab)
+    cell = sh.below(lab)
     res.date_label = lab
     res.date_raw = _text(sh.value(cell[0], cell[1]))
     res.date = parse_date(sh.value(cell[0], cell[1])) if res.date_raw else None
     if res.date is None:
-        res.waiting = "作成日が読めない" if res.date_raw else "作成日が入っていない"
+        res.waiting = "変更履歴の日付が読めない" if res.date_raw else "変更履歴の日付が入っていない"
