@@ -348,24 +348,71 @@ def _sides(value, where: str) -> tuple[str, ...]:
 
 
 def load_config(path: str | Path) -> Config:
+    """config.toml を読む。間違いが複数あれば、下の順で最初に見つかったものを示して止める。"""
     path = Path(path).resolve()
     raw = _load_toml(path)
     _check_keys(raw, CONFIG_KEYS, path.name)
 
-    lay = raw.get("layout", {})
+    layout = _layout(raw.get("layout", {}))
+    processes = _processes(_require(raw, "processes", "config"))
+    documents = _documents(raw.get("documents", []), processes)
+    review_table = _review_table(raw.get("review_table", {}))
+    verify_hash, view_script = _deliver(raw.get("deliver", {}), path.parent)
+    exchange = _exchange(raw.get("exchange", {}))
+    stamp_image = _stamp_image(raw.get("stamp_image", {}))
+    doc_stamp = _doc_stamp(raw.get("doc_stamp", {}))
+    stamp = raw.get("stamp", {})
+    stamp_slots = _stamp_slots(stamp)
+    review_record = _review_rule(_require(raw, "review_record", "config"), "レビュー記録表",
+                                 "review_record", ("side", "round", "pname"))
+    checklist = _review_rule(_require(raw, "checklist", "config"), "チェックリスト",
+                             "checklist", ("code", "pname", "side", "round"))
+
+    return Config(
+        path=path,
+        layout=layout,
+        processes=processes,
+        documents=documents,
+        review_record=review_record,
+        checklist=checklist,
+        handler=stamp.get("handler", ""),
+        approver=stamp.get("approver", ""),
+        department=stamp.get("department", ""),
+        stamp_slots=stamp_slots,
+        stamp_image=stamp_image,
+        review_table=review_table,
+        verify_hash_on_report=verify_hash,
+        excel_view_script=view_script,
+        exchange=exchange,
+        doc_stamp=doc_stamp,
+    )
+
+
+# ---------------------------------------------------------------- config.toml の節ごとの読み込み
+
+def _str_list(value, where: str) -> tuple[str, ...]:
+    if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+        raise ConfigError(f"{where} は文字列のリストで書いてください")
+    return tuple(value)
+
+
+def _layout(d: dict) -> Layout:
     layout = Layout(
-        process_dir_pattern=_compile(lay.get("process_dir_pattern", r"^(\d{3})\."), "layout.process_dir_pattern"),
-        excluded_dirs=tuple(s.lower() for s in lay.get("excluded_dirs", ["back"])),
-        deliverable_dir=lay.get("deliverable_dir", "成果物"),
-        review_dirs=dict(lay.get("review_dirs", {"内部Rv": "社内", "外部Rv": "社外"})),
-        date_dir_pattern=_compile(lay.get("date_dir_pattern", r"^\d{8}$"), "layout.date_dir_pattern"),
-        ignore_patterns=tuple(_compile(p, "layout.ignore_patterns") for p in lay.get("ignore_patterns", [r"^~\$"])),
+        process_dir_pattern=_compile(d.get("process_dir_pattern", r"^(\d{3})\."), "layout.process_dir_pattern"),
+        excluded_dirs=tuple(s.lower() for s in d.get("excluded_dirs", ["back"])),
+        deliverable_dir=d.get("deliverable_dir", "成果物"),
+        review_dirs=dict(d.get("review_dirs", {"内部Rv": "社内", "外部Rv": "社外"})),
+        date_dir_pattern=_compile(d.get("date_dir_pattern", r"^\d{8}$"), "layout.date_dir_pattern"),
+        ignore_patterns=tuple(_compile(p, "layout.ignore_patterns") for p in d.get("ignore_patterns", [r"^~\$"])),
     )
     if layout.process_dir_pattern.groups < 1:
         raise ConfigError("layout.process_dir_pattern には工程番号を取り出す () が1つ必要です")
+    return layout
 
+
+def _processes(tables: list[dict]) -> dict[str, Process]:
     processes: dict[str, Process] = {}
-    for i, p in enumerate(_require(raw, "processes", "config")):
+    for i, p in enumerate(tables):
         where = f"processes[{i}]"
         proc = Process(
             code=str(_require(p, "code", where)),
@@ -377,9 +424,12 @@ def load_config(path: str | Path) -> Config:
         if proc.code in processes:
             raise ConfigError(f"工程番号 {proc.code} が重複しています")
         processes[proc.code] = proc
+    return processes
 
+
+def _documents(tables: list[dict], processes: dict[str, Process]) -> tuple[DocRule, ...]:
     docs = []
-    for i, d in enumerate(raw.get("documents", [])):
+    for i, d in enumerate(tables):
         where = f"documents[{i}]"
         code = str(_require(d, "process", where))
         if code not in processes:
@@ -394,76 +444,7 @@ def load_config(path: str | Path) -> Config:
             spec_name=d.get("spec_name", ""),
         ))
     _check_stamp_forms(docs)
-
-    stamp = raw.get("stamp", {})
-    rt_raw = raw.get("review_table", {})
-    defaults = ReviewTableConfig()
-    rt_kwargs = {}
-    for key in RT_LIST_KEYS:
-        if key in rt_raw:
-            v = rt_raw[key]
-            if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
-                raise ConfigError(f"review_table.{key} は文字列のリストで書いてください")
-            rt_kwargs[key] = tuple(v)
-    for key in ("blank_stop_rows", "header_search_rows"):
-        if key in rt_raw:
-            v = rt_raw[key]
-            if not isinstance(v, int) or v < 1:
-                raise ConfigError(f"review_table.{key} は1以上の整数で書いてください")
-            rt_kwargs[key] = v
-    for key in RT_REQUIRED_KEYS:
-        if not rt_kwargs.get(key, getattr(defaults, key)):
-            raise ConfigError(f"review_table.{key} が空です")
-
-    verify = raw.get("deliver", {}).get("verify_hash_on_report", True)
-    if not isinstance(verify, bool):
-        raise ConfigError("deliver.verify_hash_on_report は true か false で書いてください")
-    view_script = raw.get("deliver", {}).get("excel_view_script")
-    if view_script is not None:
-        if not isinstance(view_script, str) or not view_script.strip():
-            raise ConfigError("deliver.excel_view_script は VBA（.vbs）のパスを '...' で書いてください")
-        view_script = (path.parent / view_script.strip()).resolve()
-
-    ex = raw.get("exchange", {})
-    return_mode = ex.get("return_mode", RETURN_SAME_NAME)
-    if return_mode not in RETURN_MODES:
-        raise ConfigError(f"exchange.return_mode は {' / '.join(RETURN_MODES)} のどれかで書いてください: {return_mode!r}")
-    return_dir = ex.get("return_dir", "返却")
-    if not isinstance(return_dir, str) or not return_dir.strip() or re.search(r'[\\/:*?"<>|]', return_dir):
-        raise ConfigError("exchange.return_dir はフォルダ名1つ（区切り文字なし）で書いてください")
-    settle = ex.get("settle_minutes", 2)
-    if not isinstance(settle, int) or isinstance(settle, bool) or settle < 0:
-        raise ConfigError("exchange.settle_minutes は0以上の整数で書いてください")
-
-    stamp_image = _stamp_image(raw.get("stamp_image", {}))
-    doc_stamp = _doc_stamp(raw.get("doc_stamp", {}))
-    slots = stamp.get("slots", list(STAMP_SLOTS))
-    if not isinstance(slots, list) or not all(isinstance(x, str) for x in slots):
-        raise ConfigError(f"stamp.slots は欄の名前のリストで書いてください（例: {list(STAMP_SLOTS)}）")
-    unknown = [x for x in slots if x not in STAMP_SLOTS]
-    if unknown:
-        raise ConfigError(f"stamp.slots に使えない名前があります: {unknown}（使えるのは {' / '.join(STAMP_SLOTS)}）")
-
-    return Config(
-        path=path,
-        layout=layout,
-        processes=processes,
-        documents=tuple(docs),
-        review_record=_review_rule(_require(raw, "review_record", "config"), "レビュー記録表",
-                                   "review_record", ("side", "round", "pname")),
-        checklist=_review_rule(_require(raw, "checklist", "config"), "チェックリスト",
-                               "checklist", ("code", "pname", "side", "round")),
-        handler=stamp.get("handler", ""),
-        approver=stamp.get("approver", ""),
-        department=stamp.get("department", ""),
-        stamp_slots=tuple(x for x in STAMP_SLOTS if x in slots),
-        stamp_image=stamp_image,
-        review_table=ReviewTableConfig(**rt_kwargs),
-        verify_hash_on_report=verify,
-        excel_view_script=view_script,
-        exchange=ExchangeConfig(return_mode=return_mode, return_dir=return_dir.strip(), settle_minutes=settle),
-        doc_stamp=doc_stamp,
-    )
+    return tuple(docs)
 
 
 def _check_stamp_forms(docs: list[DocRule]) -> None:
@@ -481,13 +462,63 @@ def _check_stamp_forms(docs: list[DocRule]) -> None:
             raise ConfigError(f"{where} の spec_name は、stamp_form が「{FORM_REPORT}」の文書にだけ書いてください")
 
 
-def _doc_stamp(d: dict) -> DocStampConfig:
+def _review_table(d: dict) -> ReviewTableConfig:
+    defaults = ReviewTableConfig()
     kwargs = {}
-    for key, v in d.items():
-        if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
-            raise ConfigError(f"doc_stamp.{key} は文字列のリストで書いてください")
-        kwargs[key] = tuple(v)
-    out = DocStampConfig(**kwargs)
+    for key in RT_LIST_KEYS:
+        if key in d:
+            kwargs[key] = _str_list(d[key], f"review_table.{key}")
+    for key in ("blank_stop_rows", "header_search_rows"):
+        if key in d:
+            v = d[key]
+            if not isinstance(v, int) or v < 1:
+                raise ConfigError(f"review_table.{key} は1以上の整数で書いてください")
+            kwargs[key] = v
+    for key in RT_REQUIRED_KEYS:
+        if not kwargs.get(key, getattr(defaults, key)):
+            raise ConfigError(f"review_table.{key} が空です")
+    return ReviewTableConfig(**kwargs)
+
+
+def _deliver(d: dict, base: Path) -> tuple[bool, Path | None]:
+    """(report でハッシュを照合するか, Excel の表示を整える VBA)。VBA の相対パスは base（config.toml の場所）から。"""
+    verify = d.get("verify_hash_on_report", True)
+    if not isinstance(verify, bool):
+        raise ConfigError("deliver.verify_hash_on_report は true か false で書いてください")
+    view_script = d.get("excel_view_script")
+    if view_script is not None:
+        if not isinstance(view_script, str) or not view_script.strip():
+            raise ConfigError("deliver.excel_view_script は VBA（.vbs）のパスを '...' で書いてください")
+        view_script = (base / view_script.strip()).resolve()
+    return verify, view_script
+
+
+def _exchange(d: dict) -> ExchangeConfig:
+    return_mode = d.get("return_mode", RETURN_SAME_NAME)
+    if return_mode not in RETURN_MODES:
+        raise ConfigError(f"exchange.return_mode は {' / '.join(RETURN_MODES)} のどれかで書いてください: {return_mode!r}")
+    return_dir = d.get("return_dir", "返却")
+    if not isinstance(return_dir, str) or not return_dir.strip() or re.search(r'[\\/:*?"<>|]', return_dir):
+        raise ConfigError("exchange.return_dir はフォルダ名1つ（区切り文字なし）で書いてください")
+    settle = d.get("settle_minutes", 2)
+    if not isinstance(settle, int) or isinstance(settle, bool) or settle < 0:
+        raise ConfigError("exchange.settle_minutes は0以上の整数で書いてください")
+    return ExchangeConfig(return_mode=return_mode, return_dir=return_dir.strip(), settle_minutes=settle)
+
+
+def _stamp_slots(d: dict) -> tuple[str, ...]:
+    """[stamp] の slots。書いた順ではなく、STAMP_SLOTS の順で返す。"""
+    slots = d.get("slots", list(STAMP_SLOTS))
+    if not isinstance(slots, list) or not all(isinstance(x, str) for x in slots):
+        raise ConfigError(f"stamp.slots は欄の名前のリストで書いてください（例: {list(STAMP_SLOTS)}）")
+    unknown = [x for x in slots if x not in STAMP_SLOTS]
+    if unknown:
+        raise ConfigError(f"stamp.slots に使えない名前があります: {unknown}（使えるのは {' / '.join(STAMP_SLOTS)}）")
+    return tuple(x for x in STAMP_SLOTS if x in slots)
+
+
+def _doc_stamp(d: dict) -> DocStampConfig:
+    out = DocStampConfig(**{key: _str_list(v, f"doc_stamp.{key}") for key, v in d.items()})
     for key in ("history_sheet_names", "history_date_labels", "history_stamp_labels", "spec_headings",
                 "report_headings", "create_labels", "approve_labels", "created_sheet_names",
                 "created_date_labels"):
