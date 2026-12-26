@@ -25,7 +25,7 @@ v0.9.2 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
 - [ ] `py --version` → `Python 3.11.x` 以上
 - [ ] `py -m pip install -r requirements.txt` → `Successfully installed …`（または `Requirement already satisfied`）。**Pillow** が入る
   - 【記録】 Pillow を入れられたか（社内の制限で入らなかった場合はその旨）: ______
-- [ ] `py -m unittest discover -s tests -t .` → `Ran 268 tests` と `OK`（10分ほどかかる）。`OK (skipped=1)` でも、飛ばしたのが `test_linked_backup_root_refuses` なら問題ない（リンクを作る権限がないため）
+- [ ] `py -m unittest discover -s tests -t .` → `Ran 276 tests` と `OK`（10分ほどかかる）。`OK (skipped=1)` でも、飛ばしたのが `test_linked_backup_root_refuses` なら問題ない（リンクを作る権限がないため）
   - 【記録】 かかった時間: ______
 
 ### 0-2. 前の版の設定を引き継ぐ場合（v0.1.x の `config.toml` がある場合だけ）
@@ -227,10 +227,10 @@ v0.9.2 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
 
 **本物では試さない。** 設計書（パターン①・②）、単体・結合の試験仕様書・成績書を複製してダミーにする。成績書は、消し忘れの斜線があるものも1つ用意する。
 
-- [ ] `config.example.toml` から `[doc_stamp]` の節をまるごと `config.toml` にコピーする
+- [ ] `config.example.toml` から `[doc_stamp]` の節をまるごと `config.toml` にコピーする（前の版の `[doc_stamp]` があれば置き換える）
 - [ ] それぞれのダミーを `bin\inspect.bat` にドロップする（ヒアリングシートの M の確認も兼ねる）
-  - 設計書: `変更履歴（設計書）` に版が並び、日付のある最後の版に `← 押す版`。`担当 … → 枠 …` が右の部分の担当の捺印欄を指している
-  - 試験: `表紙` に仕様書側・成績書側の 作成・審査・承認 の枠。審査と、仕様書の成績書側は `斜線あり`。`作成日` が読めている
+  - 設計書: `更新履歴（設計書）` に版が並び、更新日付のある最後の版に `← 押す版`。`担当 … → 枠 …` が右の部分の担当の捺印欄を指している
+  - 試験: `表紙` に仕様書側・成績書側の 作成・審査・承認 の枠。審査と、仕様書の成績書側は `斜線あり`。`日付（変更履歴）` が読めている
   - `見つからない` と出たら、`[doc_stamp]` のラベルを実物の文字に直す
   - 【記録】 違っていたところ（ラベルの文字・枠の位置）: ______
 - [ ] 試し用の `delivery.toml` の案件に `stamp_documents = true` を書き、`py -m nohin collect -d delivery.toml`
