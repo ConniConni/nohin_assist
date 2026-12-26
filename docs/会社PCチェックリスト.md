@@ -25,20 +25,21 @@ v0.9.3 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
 - [ ] `py --version` → `Python 3.11.x` 以上
 - [ ] `py -m pip install -r requirements.txt` → `Successfully installed …`（または `Requirement already satisfied`）。**Pillow** が入る
   - 【記録】 Pillow を入れられたか（社内の制限で入らなかった場合はその旨）: ______
-- [ ] `py -m unittest discover -s tests -t .` → `Ran 281 tests` と `OK`（10分ほどかかる）。`OK (skipped=1)` でも、飛ばしたのが `test_linked_backup_root_refuses` なら問題ない（リンクを作る権限がないため）
+- [ ] `py -m unittest discover -s tests -t .` → `Ran 283 tests` と `OK`（10分ほどかかる）。`OK (skipped=1)` でも、飛ばしたのが `test_linked_backup_root_refuses` なら問題ない（リンクを作る権限がないため）
   - 【記録】 かかった時間: ______
 
 ### 0-2. 前の版の設定を引き継ぐ場合
 
-v0.1.x の `config.toml` がある場合だけ:
+v0.3.0 までの `config.toml` がある場合だけ（`[review_table]` に `action_labels` などの古い項目があるもの）:
 
 - [ ] `config.toml` の `[review_table]` の節（`[review_table]` の行から次の見出しの前まで）を消す（書かなければ今の様式の既定値で読む）
       → 消す前は `config.toml に使えない項目があります` と出て止まる。消すと止まらない
-- [ ] `config.toml` の `[review_record]` の `self_stamp = true` の下に `self_stamp_sides = ["社内"]` を足す
+- [ ] `config.toml` の `[review_record]` に `self_stamp_sides = ["社内"]` を足す
 - [ ] `config.toml` の `[stamp]` に `department = "<所属>"` を足し、`handler` に自分の名前を書く
 
 どの版の設定でも行う。`config.toml`・`delivery.toml` に使えない項目（書き間違い・前の版の項目）があると止まる。
 
+- [ ] `config.toml` の `[review_record]` の `self_stamp = true` の行を消し（`self_stamp_sides = ["社内"]` は残す）、`[checklist]` の `self_stamp = false` を `self_stamp_sides = []` に書き換える（`[[documents]]` の `self_stamp` はそのまま）
 - [ ] `bin\check-names.bat` → `使えない項目があります` と出たら、書き間違いは名前を直し、前の版の項目（`own_teams_root`・`own_teams_dir`・`company_name`・`default_stamper` など）は行を消す（`default_stamper` は `handler` に書き換える）。出なくなるまで繰り返す
 - 【記録】 止まった項目: ______
 

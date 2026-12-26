@@ -103,6 +103,31 @@ class UnknownKeyTest(unittest.TestCase):
         self.assertEqual(out.count("  - "), 6)
         self.assertNotIn("書き間違い？", out)
 
+    def test_self_stamp_is_replaced_by_sides(self):
+        """v0.9.3 までの [review_record]・[checklist] の self_stamp。documents の項目だと案内しない。"""
+        text = EXAMPLE.read_text(encoding="utf-8")
+        out = self.error(load_config, text.replace("\nself_stamp_sides = ", "\nself_stamp = true\nself_stamp_sides = "))
+        for name in ("review_record", "checklist"):
+            self.assertIn(f"[{name}] の self_stamp（self_stamp_sides で決めます）", out)
+        self.assertNotIn("[[documents]]", out)
+
+    def test_stamp_sides(self):
+        """書き忘れると、社内の記録表まで「捺印不要」になる。書き忘れと値の誤りは止める。"""
+        text = EXAMPLE.read_text(encoding="utf-8")
+        cfg = load_config(EXAMPLE)
+        self.assertEqual((cfg.review_record.self_stamp_sides, cfg.review_record.partner_stamp_sides),
+                         (("社内",), ("社外",)))
+        self.assertEqual((cfg.checklist.self_stamp_sides, cfg.checklist.partner_stamp_sides), ((), ()))
+        line = 'self_stamp_sides = ["社内"]'
+        self.assertEqual(text.count(line), 1)
+        for new, message in (("", r"[review_record] に self_stamp_sides"),
+                             ('self_stamp_sides = ["内部"]', "review_record.self_stamp_sides に使えない値"),
+                             ("self_stamp_sides = true", "review_record.self_stamp_sides は文字列のリスト")):
+            self.assertIn(message, self.error(load_config, text.replace(line, new)))
+        out = self.error(load_config, text.replace("\nself_stamp_sides = []\n", "\n"))
+        self.assertIn("[checklist] に self_stamp_sides", out)
+        self.assertIn("[checklist] は []", out)  # 記録表の値を写して、チェックリストまで捺印が要ることにしないように
+
     def test_wrong_brackets(self):
         out = self.error(load_delivery, '[delivery]\nname = "x"\n[projects]\nname = "案件A"\nroot = "a"\n')
         self.assertIn("[[projects]] の見出しの下に", out)

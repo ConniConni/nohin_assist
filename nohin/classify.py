@@ -132,7 +132,7 @@ def stamp_needs(kind: str, doc_name: str, side: str, cfg: Config) -> tuple[bool,
         return (rule.self_stamp, rule.partner_stamp) if rule else None
     if kind in (KIND_RV, KIND_CL) and side:
         rr = cfg.review_record if kind == KIND_RV else cfg.checklist
-        return rr.needs_self_stamp(side), side in rr.partner_stamp_sides
+        return side in rr.self_stamp_sides, side in rr.partner_stamp_sides
     return None
 
 
@@ -182,7 +182,7 @@ def build_record(project_name: str, rel: str, src: str, cfg: Config, now: str,
         rr = cfg.review_record if info.kind == KIND_RV else cfg.checklist
         rec.doc_name = rr.kind
         rec.side, rec.round = info.side, info.round
-        self_stamp, partner = rr.needs_self_stamp(info.side), info.side in rr.partner_stamp_sides
+        self_stamp, partner = info.side in rr.self_stamp_sides, info.side in rr.partner_stamp_sides
         under = f"{dest_folder}/{cfg.layout.deliverable_dir}/{filename}"
 
     rec.dest_rel = f"{dest_dir or project_name}/{under}"

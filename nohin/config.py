@@ -35,12 +35,8 @@ class DocRule:
 class ReviewRule:
     kind: str  # "レビュー記録表" / "チェックリスト"
     patterns: tuple[re.Pattern, ...]
-    self_stamp: bool
-    partner_stamp_sides: tuple[str, ...]
-    self_stamp_sides: tuple[str, ...] | None = None  # 自社が押す社内外（None なら self_stamp に従いすべて）
-
-    def needs_self_stamp(self, side: str) -> bool:
-        return self.self_stamp and (self.self_stamp_sides is None or side in self.self_stamp_sides)
+    self_stamp_sides: tuple[str, ...]     # 自社が押す社内外（空なら押さない）
+    partner_stamp_sides: tuple[str, ...]  # 取引先が押す社内外（空なら押さない）
 
 
 @dataclass(frozen=True)
@@ -232,7 +228,7 @@ def _fields(cls) -> tuple[str, ...]:
     return tuple(cls.__dataclass_fields__)
 
 
-REVIEW_RULE_KEYS = ("patterns", "self_stamp", "self_stamp_sides", "partner_stamp_sides")
+REVIEW_RULE_KEYS = ("patterns", "self_stamp_sides", "partner_stamp_sides")
 # 節の名前 → 書ける項目。ここにない項目があれば止める（書き間違いや前の版の項目が、黙って無視されないように）
 CONFIG_KEYS = {
     "stamp": ("handler", "approver", "department", "slots"),
@@ -259,7 +255,10 @@ def _header(section: str) -> str:
 
 
 def _hint(key: str, allowed, sections: dict[str, tuple[str, ...]]) -> str:
-    """使えない項目について、書こうとしたと思われるもの（ほかの節の項目か、似た名前）。"""
+    """使えない項目について、書こうとしたと思われるもの（この節で代わりに使う項目・ほかの節の項目・似た名前）。"""
+    longer = next((k for k in allowed if k.startswith(f"{key}_")), None)  # self_stamp → self_stamp_sides
+    if longer:
+        return f"（{longer} で決めます）"
     home = next((s for s, keys in sections.items() if key in keys), None)
     if home:
         return f"（{_header(home)} の項目では？ 見出しの下に書いてください）"
@@ -314,24 +313,26 @@ def _review_rule(d: dict, kind: str, where: str, groups: tuple[str, ...]) -> Rev
     pats = _require(d, "patterns", where)
     if not pats:
         raise ConfigError(f"{where}.patterns が空です")
+    if "self_stamp_sides" not in d:  # 書き忘れを「押さない」とみなすと、捺印が要る記録表まで不要になる
+        raise ConfigError(f"[{where}] に self_stamp_sides（自社が押す社内外）を書いてください"
+                          "（見本の値: [review_record] は [\"社内\"]、[checklist] は []＝押さない）")
     return ReviewRule(
         kind=kind,
         patterns=tuple(_compile(p, f"{where}.patterns", groups) for p in pats),
-        self_stamp=bool(d.get("self_stamp", False)),
-        partner_stamp_sides=tuple(d.get("partner_stamp_sides", [])),
-        self_stamp_sides=tuple(d["self_stamp_sides"]) if "self_stamp_sides" in d else None,
+        self_stamp_sides=_sides(d["self_stamp_sides"], f"{where}.self_stamp_sides"),
+        partner_stamp_sides=_sides(d.get("partner_stamp_sides", []), f"{where}.partner_stamp_sides"),
     )
 
 
 SIDES = ("社内", "社外")
 
 
-def _review_sides(value, where: str) -> tuple[str, ...]:
+def _sides(value, where: str) -> tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
-        raise ConfigError(f"{where}.review_sides は文字列のリストで書いてください（例: [\"社内\", \"社外\"]）")
+        raise ConfigError(f"{where} は文字列のリストで書いてください（例: [\"社内\", \"社外\"]）")
     bad = [x for x in value if x not in SIDES]
     if bad:
-        raise ConfigError(f"{where}.review_sides に使えない値があります: {bad}（{'・'.join(SIDES)} のどれか）")
+        raise ConfigError(f"{where} に使えない値があります: {bad}（{'・'.join(SIDES)} のどれか）")
     return tuple(dict.fromkeys(value))
 
 
@@ -360,7 +361,7 @@ def load_config(path: str | Path) -> Config:
             folder=_require(p, "folder", where),
             cl_name=_require(p, "cl_name", where),
             rv_name=_require(p, "rv_name", where),
-            review_sides=_review_sides(p.get("review_sides", []), where),
+            review_sides=_sides(p.get("review_sides", []), f"{where}.review_sides"),
         )
         if proc.code in processes:
             raise ConfigError(f"工程番号 {proc.code} が重複しています")

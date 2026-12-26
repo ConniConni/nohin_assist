@@ -44,7 +44,7 @@ slots = ["変更承認", "確認者", "R責任者"]
 #
 # ここに書いていない工程・ファイル名のファイルは判定できない（管理表で「要確認」か「除外」になる）。
 # 見本の項目は消さずに、直すか足すかする。直したら bin\check-names.bat で確かめる。
-# 捺印が要るかどうか（self_stamp・partner_stamp）を変えたときは、collect --new で管理表を作り直す。
+# 捺印が要るかどうか（self_stamp・partner_stamp と、それぞれの _sides）を変えたときは、collect --new で管理表を作り直す。
 #
 # ファイル名の決まり（patterns）は「正規表現」で書く:
 #   ^ は先頭、$ は末尾、.+ は1文字以上の何か、\. はドット、\d は数字1文字。
@@ -168,9 +168,10 @@ partner_stamp = true
 # ---- 2-3. レビュー記録表（成果物\内部Rv・外部Rv の下に置くファイル） ----
 # patterns には、次の名前付きの部分が必ず要る:
 #   (?P<side>…) 社内か社外 / (?P<round>…) 何回目かの数字 / (?P<pname>…) 工程名（rv_name と比べる）
+# self_stamp_sides   : 自社が押す社内外（押さないなら []。必ず書く）
+# partner_stamp_sides: 取引先が押す社内外（押さないなら []）
 [review_record]
 patterns = ['^レビュー記録表\((?P<side>社内|社外)\)\((?P<round>\d+)回目\)_(?P<pname>[^_]+)_.*\.xlsx$']
-self_stamp = true
 self_stamp_sides = ["社内"]        # 自社が押すのは社内の記録表だけ（社外の記録表はお客様がすべて押す）
 partner_stamp_sides = ["社外"]     # 取引先が押すのは社外の記録表
 
@@ -179,7 +180,7 @@ partner_stamp_sides = ["社外"]     # 取引先が押すのは社外の記録�
 #   (?P<code>…) 工程番号 / (?P<pname>…) 工程名（cl_name と比べる） / (?P<side>…) 社内外 / (?P<round>…) 回数
 [checklist]
 patterns = ['^(?P<code>\d{3})_レビューチェックリスト_(?P<pname>[^_()]+)\((?P<side>社内|社外)\)\((?P<round>\d+)回目\)_.*\.xlsx$']
-self_stamp = false
+self_stamp_sides = []
 partner_stamp_sides = []
 
 
