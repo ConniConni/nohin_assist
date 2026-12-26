@@ -69,11 +69,6 @@ def teams_parts(rec: Record, delivery: Delivery) -> list[str] | None:
     return _remap(rec, delivery, rec.teams_rel, delivery.project(rec.project).teams_prefix)
 
 
-def own_teams_parts(rec: Record, delivery: Delivery) -> list[str] | None:
-    """自社Teams(相対)を部品に分ける。空なら納品先(相対)の dest_dir を own_teams_dir に置き換えて使う。"""
-    return _remap(rec, delivery, rec.own_teams_rel, delivery.project(rec.project).own_teams_prefix)
-
-
 def _remap(rec: Record, delivery: Delivery, rel: str, prefix: list[str]) -> list[str] | None:
     if rel.strip():
         return rel_parts(rel, prefix) or None

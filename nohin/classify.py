@@ -149,11 +149,10 @@ def set_flow(rec: Record, cfg: Config, self_stamp: bool, partner: bool) -> None:
 
 
 def build_record(project_name: str, rel: str, src: str, cfg: Config, now: str,
-                 dest_dir: str = "", teams_dir: str = "", own_teams_dir: str | None = None) -> Record:
+                 dest_dir: str = "", teams_dir: str = "") -> Record:
     """走査したファイルから、管理表の新しい行を作る。
 
     納品先(相対)は <dest_dir>/<工程>/…、Teams格納先(相対)は <teams_dir>/<工程>/…（空なら案件名）。
-    自社Teams(相対)は own_teams_dir が None でなければ <own_teams_dir>/<工程>/…（自社の Teams を使わないなら空）。
     """
     filename = rel.rsplit("/", 1)[-1]
     rec = Record(project=project_name, filename=filename, rel=rel, src=src,
@@ -187,7 +186,6 @@ def build_record(project_name: str, rel: str, src: str, cfg: Config, now: str,
         under = f"{dest_folder}/{cfg.layout.deliverable_dir}/{filename}"
 
     rec.dest_rel = f"{dest_dir or project_name}/{under}"
-    rec.own_teams_rel = f"{own_teams_dir or project_name}/{under}" if own_teams_dir is not None else ""
     set_flow(rec, cfg, self_stamp, partner)
     rec.teams_rel = f"{teams_dir or project_name}/{under}" if partner else ""
     side_ok = not (loc.kind == "review" and loc.side_dir and info.side and loc.side_dir != info.side)

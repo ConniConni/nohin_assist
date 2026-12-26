@@ -5,15 +5,8 @@
 - overwrite: 内容の違う既存ファイルを _backup に退避してから上書きする。
 作業元の原本は読むだけで、restore も含めて一切書き込まない。
 
-delivery.toml に own_teams_root（自社の Teams）があれば、納品先と同じファイルを自社の Teams にも置く。
-- 置き場所は管理表の「自社Teams(相対)」（空なら納品先(相対)の dest_dir を own_teams_dir に置き換える）。
-- 自社の Teams のフォルダは作らない。なければその行は納品先にもコピーせず、警告する。
-- 内容の違う同名ファイルの扱い（check で止める・overwrite で退避して上書き）は納品先と同じ。
-- 納品先と自社の Teams の両方に置けたら「納品コピー」を済にする。
-- restore が戻すのは納品先だけ（自社の Teams は戻さない）。
-
 config.toml に deliver.excel_view_script（社内の VBA）があれば、納品先にコピーした Excel をまとめて VBA に渡し、
-表示（倍率 100%・A1）を整える（excel_view.py）。自社の Teams のファイルは整えない（原本のまま置く）。
+表示（倍率 100%・A1）を整える（excel_view.py）。作業元の原本は整えない。
 - 整えた納品先は原本と中身が違うので、整えたあとのハッシュを「納品先ハッシュ」に残す（「ハッシュ」は原本のまま）。
   次の deliver では、原本が「ハッシュ」と、納品先が「納品先ハッシュ」と同じなら「同じ内容」とみなす。
 - VBA を呼べない・VBA がエラーで終わったときは、保存されていない行を NG にし、次の deliver でもう一度渡す。
@@ -29,8 +22,8 @@ from pathlib import Path
 
 from .config import ConfigError, Delivery
 from .excel_view import ViewScriptError, check_runnable, is_excel, make_writable, run_script
-from .fileops import (STATS, CopyError, backup_file, copy_verified, dest_parts, dest_path, is_editing,
-                      missing_folder_note, norm_key, own_teams_parts, reset_stats, sha256_of, suggest_dest_rel)
+from .fileops import (STATS, CopyError, backup_file, copy_verified, dest_parts, dest_path, is_editing, norm_key,
+                      reset_stats, sha256_of, suggest_dest_rel)
 from .manifest import ensure_not_open, read_manifest, save_manifest
 from .redo import apply_redo, restamp_hint, stamp_redo_choice
 from .model import (LEVEL_ERROR, STATUS_HEADERS, STATUS_KEYS, ST_DONE, ST_NA, ST_NG, ST_TODO, TARGET_AUTO,
@@ -40,7 +33,6 @@ from .refresh import refresh
 MODES = ("list", "check", "overwrite")
 MAX_LIST = 30
 BACKUP_LABEL = "納品コピー"
-OWN_BACKUP_DIR = "自社Teams"  # _backup/<日時>_納品コピー/ の下で、自社の Teams から退避したファイルを置くフォルダ
 RESTORE_LABEL = "restore"
 BLOCKING_CATEGORIES = ("納品先衝突", "元ファイルなし")
 PREREQ_KEYS = STATUS_KEYS[:-1]  # 納品コピーより前の工程
@@ -50,7 +42,6 @@ CAT_COPY = "コピー対象"
 CAT_MANUAL = "手で配置"
 CAT_NO_DEST = "納品先が空"
 CAT_BAD_DEST = "納品先が不正"
-CAT_NO_OWN_FOLDER = "自社 Teams にフォルダなし"
 CAT_BLOCKED = "コピーできない"
 CAT_PENDING = "前の工程が未"
 CAT_CHECK = "要確認"
@@ -70,14 +61,6 @@ class Item:
     note: str = ""            # 理由・候補など
     hash: str = ""            # 原本のハッシュ（SAME のとき。コピーした行は、コピーしたときに入れる）
     dest_hash: str = ""       # VBA で整えた納品先のハッシュ（原本と同じ中身なら空）
-    own: Path | None = None   # 自社の Teams に置くファイル（own_teams_root がなければ None）
-    own_parts: list[str] | None = None
-    own_state: str = ""       # NEW / SAME / DIFF（自社の Teams）
-
-    @property
-    def differs(self) -> bool:
-        """納品先か自社の Teams に、内容の違う同名ファイルがある。"""
-        return self.state == DIFF or self.own_state == DIFF
 
 
 @dataclass
@@ -218,38 +201,13 @@ def classify_rows(records: list[Record], cfg, delivery: Delivery, issues: list[I
             items.append(Item(r, CAT_BLOCKED, dest=dest, note="・".join(reasons)))
             continue
         it = Item(r, CAT_COPY, dest=dest)
-        if delivery.own_teams_root is not None and not _classify_own(it, src, delivery):
-            items.append(it)
-            continue
         try:
             _set_dest_state(it, src)
-            if it.own is not None:
-                it.own_state = _state(src, it.own)
         except OSError as e:
             items.append(Item(r, CAT_BLOCKED, dest=dest, note=f"読めない（{type(e).__name__}: {e}）"))
             continue
         items.append(it)
     return items
-
-
-def _classify_own(it: Item, src: Path, delivery: Delivery) -> bool:
-    """自社の Teams の置き場所を決める。置けなければ it の分類と理由を書き換えて False を返す。"""
-    r, root = it.rec, delivery.own_teams_root
-    parts = own_teams_parts(r, delivery)
-    if not parts:
-        own_dir = "/".join(delivery.project(r.project).own_teams_prefix)
-        it.cat, it.note = CAT_BLOCKED, (f"自社Teams(相対) {r.own_teams_rel} が不正（先頭が自社 Teams のフォルダ「{own_dir}」と違う。"
-                                        "列を直すか、collect --new で作り直す）")
-        return False
-    own = root.joinpath(*parts)
-    if not own.parent.is_dir():
-        it.cat, it.note = CAT_NO_OWN_FOLDER, missing_folder_note(root, parts)
-        return False
-    if own.is_file() and is_editing(own):
-        it.cat, it.note = CAT_BLOCKED, "自社 Teams のファイルが Excel で開かれている"
-        return False
-    it.own, it.own_parts = own, parts
-    return True
 
 
 # ---------------------------------------------------------------- 表示
@@ -259,30 +217,16 @@ def print_plan(items: list[Item], out: Output) -> None:
     for it in items:
         by.setdefault(it.cat, []).append(it)
     copy = by.get(CAT_COPY, [])
-    own = any(i.own is not None for i in copy)
     counts = {s: sum(1 for i in copy if i.state == s) for s in (NEW, SAME, DIFF)}
     out(f"コピー対象（自動）: {len(copy)} 件")
     out(f"  納品先: {NEW} {counts[NEW]} 件 / {SAME} {counts[SAME]} 件 / {DIFF} {counts[DIFF]} 件")
-    if own:
-        oc = {s: sum(1 for i in copy if i.own_state == s) for s in (NEW, SAME, DIFF)}
-        out(f"  自社 Teams: {NEW} {oc[NEW]} 件 / {SAME} {oc[SAME]} 件 / {DIFF} {oc[DIFF]} 件")
-    for it in [i for i in copy if i.differs]:
-        where = "・".join(w for w, st in (("納品先", it.state), ("自社 Teams", it.own_state)) if st == DIFF)
-        out(f"  {_no(it.rec)}  {it.rec.dest_rel}  → {DIFF}（{where}に違う内容の同名ファイルがあります）")
-    news = [i for i in copy if not i.differs and NEW in (i.state, i.own_state)]
+    for it in [i for i in copy if i.state == DIFF]:
+        out(f"  {_no(it.rec)}  {it.rec.dest_rel}  → {DIFF}（納品先に違う内容の同名ファイルがあります）")
+    news = [i for i in copy if i.state == NEW]
     for it in news[:MAX_LIST]:
-        detail = f"納品先 {it.state}・自社 Teams {it.own_state}" if it.own is not None else NEW
-        out(f"  {_no(it.rec)}  {it.rec.dest_rel}  → {detail}")
+        out(f"  {_no(it.rec)}  {it.rec.dest_rel}  → {NEW}")
     if len(news) > MAX_LIST:
         out(f"  …ほか {len(news) - MAX_LIST} 件")
-
-    no_folder = by.get(CAT_NO_OWN_FOLDER, [])
-    if no_folder:
-        out()
-        out(f"警告: {CAT_NO_OWN_FOLDER}（置き場所のフォルダがないため、納品先にもコピーしません。フォルダは作りません）: {len(no_folder)} 件")
-        out("  管理表の「自社Teams(相対)」か delivery.toml の own_teams_dir を、既存のフォルダに合わせてください。")
-        for it in no_folder:
-            out(f"  {_no(it.rec)}  {it.rec.filename}  {it.note}")
 
     manual = by.get(CAT_MANUAL, [])
     if manual:
@@ -325,22 +269,6 @@ def _print_stats(out: Output, started: float) -> None:
 
 
 # ---------------------------------------------------------------- deliver
-
-def _place_own(it: Item, src: Path, backup_root: Path) -> None:
-    """自社の Teams に置く。既存のフォルダにだけ置き、内容の違うファイルは退避してから上書きする。"""
-    rec, own = it.rec, it.own
-    if it.own_state == DIFF:
-        if is_editing(own):
-            raise CopyError("自社 Teams のファイルが Excel で開かれています（納品先はコピー済み）")
-        backup_file(own, backup_root / OWN_BACKUP_DIR, it.own_parts)
-    if it.own_state != SAME:
-        try:
-            copy_verified(src, own, make_dirs=False)
-        except (OSError, CopyError) as e:
-            raise CopyError(f"自社 Teams に置けません（納品先はコピー済み）: {e}") from e
-    if not rec.own_teams_rel.strip():
-        rec.own_teams_rel = "/".join(it.own_parts)
-
 
 def _needs_view(it: Item) -> bool:
     """VBA に渡す行か: コピーした Excel と、コピーはしたがまだ VBA を通せていない行（前の実行で VBA を呼べなかった など）。"""
@@ -387,8 +315,6 @@ def run_deliver(cfg, delivery: Delivery, mode: str) -> int:
     out(f"納品コピー（モード: {mode}）")
     out(f"管理表: {path}")
     out(f"納品先: {delivery.dest_root}")
-    if delivery.own_teams_root is not None:
-        out(f"自社 Teams: {delivery.own_teams_root}")
     out()
     print_plan(items, out)
     out()
@@ -406,9 +332,9 @@ def run_deliver(cfg, delivery: Delivery, mode: str) -> int:
 
     ts = _stamp()
     targets = [i for i in items if i.cat == CAT_COPY]
-    diffs = [i for i in targets if i.differs]
+    diffs = [i for i in targets if i.state == DIFF]
     if mode == "check" and diffs:
-        out(f"納品先か自社 Teams に内容の違う同名ファイルが {len(diffs)} 件あるため、1件もコピーせずに止めました。")
+        out(f"納品先に内容の違う同名ファイルが {len(diffs)} 件あるため、1件もコピーせずに止めました。")
         out("  内容を確かめてから、overwrite（既存のファイルを退避してから上書き）で実行してください。")
         _print_stats(out, started)
         out(f"ログ: {out.save(delivery.work_dir, f'deliver-{mode}', ts)}")
@@ -425,11 +351,10 @@ def run_deliver(cfg, delivery: Delivery, mode: str) -> int:
     shutil.copy2(path, backup_root / path.name)
 
     done = {NEW: 0, SAME: 0, DIFF: 0}
-    own_done = {NEW: 0, SAME: 0, DIFF: 0}
     failed: list[str] = []
     skipped: list[str] = []
     errors: dict[str, str] = {}   # 行の ID → 失敗の理由
-    copied: list[Item] = []       # 納品先に置けた行（自社の Teams に置けなかった行も含む）
+    copied: list[Item] = []       # 納品先に置けた行
     for it in targets:
         rec, dest = it.rec, it.dest
         src = Path(rec.src)
@@ -442,9 +367,6 @@ def run_deliver(cfg, delivery: Delivery, mode: str) -> int:
             if it.state != SAME:
                 it.hash = copy_verified(src, dest)
             copied.append(it)
-            if it.own is not None:
-                _place_own(it, src, backup_root)
-                own_done[it.own_state] += 1
         except (OSError, CopyError) as e:
             errors[rec.id] = f"{type(e).__name__}: {e}"
 
@@ -458,8 +380,7 @@ def run_deliver(cfg, delivery: Delivery, mode: str) -> int:
 
     for it in copied:
         rec = it.rec
-        unchanged = (it.state == SAME and it.own_state in ("", SAME) and rec.st_copy == ST_DONE
-                     and (rec.copy_hash, rec.dest_hash) == (it.hash, it.dest_hash))
+        unchanged = (it.state == SAME and rec.st_copy == ST_DONE and (rec.copy_hash, rec.dest_hash) == (it.hash, it.dest_hash))
         rec.copy_hash, rec.dest_hash = it.hash, it.dest_hash  # NG の行も残す（次の deliver で、整えた納品先を見分ける）
         if rec.id in errors:
             continue
@@ -476,13 +397,8 @@ def run_deliver(cfg, delivery: Delivery, mode: str) -> int:
 
     out(f"コピーしました: {NEW} {done[NEW]} 件、上書き（退避してから）{done[DIFF]} 件。"
         f"{SAME}で済にしたもの {done[SAME]} 件")
-    if delivery.own_teams_root is not None:
-        out(f"自社 Teams: {NEW} {own_done[NEW]} 件、上書き（退避してから）{own_done[DIFF]} 件、{SAME} {own_done[SAME]} 件")
-    if done[DIFF] or own_done[DIFF]:
-        out(f"上書き前のファイルの退避先: {backup_root}（自社 Teams の分は {OWN_BACKUP_DIR}\\ の下）")
-    no_folder = sum(1 for i in items if i.cat == CAT_NO_OWN_FOLDER)
-    if no_folder:
-        out(f"警告: 自社 Teams に置き場所のフォルダがないため、コピーしなかった行が {no_folder} 件あります（一覧の「{CAT_NO_OWN_FOLDER}」）")
+    if done[DIFF]:
+        out(f"上書き前のファイルの退避先: {backup_root}")
     if view_warns:
         out(f"注意: VBA: {len(view_warns)} 件（納品先を開いて、倍率 100%・A1 になっているか確かめてください）")
         for w in view_warns:

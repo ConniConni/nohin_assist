@@ -142,9 +142,6 @@ class ScenarioBase(unittest.TestCase):
     def dest(self, name: str) -> Path:
         return self.delivery.dest_root / self.records()[name].dest_rel
 
-    def own(self, name: str) -> Path:
-        return self.delivery.own_teams_root / self.records()[name].own_teams_rel
-
     # ---- 人の作業
     def human_self_stamps(self) -> None:
         """指摘展開・ドキュメントの自社捺印（どちらも手作業）を済にする。"""
@@ -212,14 +209,13 @@ class ScenarioBase(unittest.TestCase):
         self.assert_complete()
 
     def assert_complete(self) -> None:
-        """report が完了で、すべての行が済か不要。納品先と自社の Teams に、作業元と同じ中身がある。"""
+        """report が完了で、すべての行が済か不要。納品先に、作業元と同じ中身がある。"""
         self.assertIn("判定: 完了", self.cmd("report"))
         for name, r in self.records().items():
             if r.target == "除外":
                 continue
             self.assertTrue({r.st_share, r.st_self, r.st_send, r.st_partner, r.st_copy} <= {"済", "不要"}, name)
             self.assertEqual(self.dest(name).read_bytes(), self.src(name).read_bytes(), name)
-            self.assertEqual(self.own(name).read_bytes(), self.src(name).read_bytes(), name)
 
 
 # ================================================================ A 正常
@@ -251,7 +247,6 @@ class StandardDeliveryTest(ScenarioBase):
             design = f"機能設計書_{tag}.xlsx"
             self.assertTrue((self.root / "dest" / "発注B" / "040.設計" / design).is_file())
             self.assertTrue((self.root / "teams" / QUARTER / "案件B" / item / "040.設計" / design).is_file())
-            self.assertTrue((self.root / "own_teams" / "案件B" / QUARTER / item / "040.設計" / design).is_file())
         # 工程が案件ごとに違う: 案件C は試験だけ、案件B は設計まで
         self.assertFalse((self.root / "dest" / "発注C" / "040.設計").exists())
         self.assertFalse((self.root / "dest" / "発注B" / "060.UD作成").exists())
@@ -809,9 +804,8 @@ class ManualWorkTest(ScenarioBase):
         self.edit(DOC_DESIGN, 取引先送付="済", 取引先捺印="済")
         self.cmd("deliver", "--mode", "check")
         self.assertFalse(self.dest(DOC_DESIGN).exists())                    # 手動の行はコピーしない
-        for place in (self.dest(DOC_DESIGN), self.own(DOC_DESIGN)):
-            place.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(self.src(DOC_DESIGN), place)
+        self.dest(DOC_DESIGN).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(self.src(DOC_DESIGN), self.dest(DOC_DESIGN))
         self.edit(DOC_DESIGN, 納品コピー="済")
         self.assert_complete()
 
@@ -1067,11 +1061,10 @@ class ReturnDirTest(ScenarioBase):
 
 @needs_pil
 class MissingFolderTest(ScenarioBase):
-    """H-5: 客先 Teams・自社 Teams に送り先のフォルダがない → その行だけ止まる → フォルダを作って再実行。"""
+    """H-5: 客先 Teams に送り先のフォルダがない → その行だけ止まる → フォルダを作って再実行。"""
 
     def test_folders_missing(self):
         shutil.rmtree(self.root / "teams" / PROJECT / "040.設計")
-        shutil.rmtree(self.root / "own_teams" / PROJECT / "060.UD作成")
         self.collect()
         self.self_stamps()
         out = self.cmd("send", "--mode", "check")
@@ -1079,10 +1072,6 @@ class MissingFolderTest(ScenarioBase):
         self.assertFalse((self.root / "teams" / PROJECT / "040.設計").exists())   # フォルダを作らない
         (self.root / "teams" / PROJECT / "040.設計" / "成果物").mkdir(parents=True)
         self.exchange()
-
-        self.assertIn("自社 Teams にフォルダなし", self.cmd("deliver", "--mode", "check"))
-        self.assertEqual(self.records()[DOC_UT].st_copy, "未")
-        (self.root / "own_teams" / PROJECT / "060.UD作成" / "成果物").mkdir(parents=True)
         self.cmd("deliver", "--mode", "check")
         self.assert_complete()
 

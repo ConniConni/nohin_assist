@@ -184,7 +184,6 @@ class Project:
     allow_multiple: tuple[str, ...] = ()  # 同じ工程に複数あってよいドキュメント名（重複チェックしない）
     dest_dir: str = ""   # 納品先でのフォルダ（dest_root からの相対。空なら name）。複数の projects で同じでよい
     teams_dir: str = ""  # 顧客の Teams でのフォルダ（teams_root からの相対。空なら name）。例: "略称/アイテム名"
-    own_teams_dir: str = ""  # 自社の Teams でのフォルダ（own_teams_root からの相対。空なら name）
     stamp_documents: bool = False  # stamp でドキュメント本体（設計書・試験の仕様書・成績書）にも押すか（今の FM の案件だけ）
 
     @property
@@ -194,10 +193,6 @@ class Project:
     @property
     def teams_prefix(self) -> list[str]:
         return split_dir(self.teams_dir or self.name)
-
-    @property
-    def own_teams_prefix(self) -> list[str]:
-        return split_dir(self.own_teams_dir or self.name)
 
 
 def split_dir(path: str) -> list[str]:
@@ -212,7 +207,6 @@ class Delivery:
     projects: tuple[Project, ...] = field(default_factory=tuple)
     dest_root: Path | None = None  # 納品先のルート（なければ納品先のチェックと deliver は行わない）
     teams_root: Path | None = None  # 顧客の Teams（同期フォルダ）のルート（なければ send・pull は使えない）
-    own_teams_root: Path | None = None  # 自社の Teams のルート（あれば deliver で納品先と一緒に置く）
     quarter: str = ""  # 四半期のフォルダ名。パスの {quarter} をこれに置き換える
 
     @property
@@ -467,12 +461,12 @@ def _fill(value: str, quarter: str, where: str) -> str:
 
 
 def _rel_dir(value, where: str, quarter: str = "") -> str:
-    """dest_dir・teams_dir・own_teams_dir: ルートからの相対フォルダ。区切りを / にそろえて返す（空ならそのまま空）。"""
+    """dest_dir・teams_dir: ルートからの相対フォルダ。区切りを / にそろえて返す（空ならそのまま空）。"""
     if not isinstance(value, str):
         raise ConfigError(f"{where} はフォルダの文字列で書いてください")
     raw = _fill(value, quarter, where).strip().replace("\\", "/")
     if raw.startswith("/") or re.match(r"^[A-Za-z]:", raw):
-        raise ConfigError(f"{where} はルート（dest_root・teams_root・own_teams_root）からの相対で書いてください: {value}")
+        raise ConfigError(f"{where} はルート（dest_root・teams_root）からの相対で書いてください: {value}")
     parts = split_dir(raw)
     if any(p in (".", "..") for p in parts):
         raise ConfigError(f"{where} に . や .. は使えません: {value}")
@@ -508,7 +502,6 @@ def load_delivery(path: str | Path, cfg: Config | None = None) -> Delivery:
         return resolve(v) if v.strip() else None
 
     teams_root = root_of("teams_root")
-    own_teams_root = root_of("own_teams_root")
 
     projects = []
     names = set()
@@ -533,8 +526,7 @@ def load_delivery(path: str | Path, cfg: Config | None = None) -> Delivery:
                 raise ConfigError(f"{where}.allow_multiple に config.toml の documents にない名前があります: {unknown}")
         if not isinstance(pname, str) or not pname.strip() or re.search(r'[\\/:*?"<>|]', pname):
             raise ConfigError(f"{where}.name は、フォルダ名に使える1つの名前で書いてください（\\ / : * ? \" < > | は使えない）: {pname}")
-        dirs = {key: _rel_dir(p.get(key, ""), f"{where}.{key}", quarter)
-                for key in ("dest_dir", "teams_dir", "own_teams_dir")}
+        dirs = {key: _rel_dir(p.get(key, ""), f"{where}.{key}", quarter) for key in ("dest_dir", "teams_dir")}
         stamp_docs = p.get("stamp_documents", False)
         if not isinstance(stamp_docs, bool):
             raise ConfigError(f"{where}.stamp_documents は true か false で書いてください")
@@ -543,7 +535,7 @@ def load_delivery(path: str | Path, cfg: Config | None = None) -> Delivery:
     if not projects:
         raise ConfigError("delivery.toml に [[projects]] が1つもありません")
     return Delivery(path=path, name=name, work_dir=work_dir, projects=tuple(projects), dest_root=dest_root,
-                    teams_root=teams_root, own_teams_root=own_teams_root, quarter=quarter)
+                    teams_root=teams_root, quarter=quarter)
 
 
 TOOL_DIR = Path(__file__).resolve().parent.parent

@@ -19,7 +19,7 @@ basic で作るもの（案件S。工程は 040 と 060 の2つ）:
   060.UD作成 単体試験仕様書_S.xlsx                     自社捺印（手）だけ
              成果物/内部Rv/レビュー記録表(社内)(1回目)  指摘なし → R責任者だけを実施日で押す（planned なら置かない）
              成果物/内部Rv/チェックリスト                納品コピーだけ
-フォルダ: src（作業元）・teams（顧客の Teams）・own_teams（自社の Teams）・dest（納品先）・work（管理表）
+フォルダ: src（作業元）・teams（顧客の Teams）・dest（納品先）・work（管理表）
 Teams のフォルダはあらかじめ作っておく（ツールは Teams のフォルダを作らない）。
 """
 
@@ -87,7 +87,7 @@ PARTNER = (DOC_DESIGN, RV_EX_040)   # 取引先捺印が要る（Teams で受け
 
 
 def teams_rel(name: str) -> str:
-    """顧客の Teams・自社の Teams・納品先での相対パス（案件フォルダからの相対）。記録表とチェックリストは 成果物 の直下。"""
+    """顧客の Teams・納品先での相対パス（案件フォルダからの相対）。記録表とチェックリストは 成果物 の直下。"""
     src = SRC[name]
     code_dir = src.split("/")[0]
     return f"{code_dir}/{name}" if src.count("/") == 1 else f"{code_dir}/成果物/{name}"
@@ -146,8 +146,8 @@ def make_scenario(out: Path, *, planned: bool = False, leftover: bool = False, r
         write_book(src / SRC[name], "チェックリスト（シナリオ用）")
     for code in codes:
         (src / FOLDERS[code] / "back").mkdir(parents=True, exist_ok=True)
-        for base in ("teams", "own_teams"):                       # Teams のフォルダはある前提
-            (out / base / PROJECT / FOLDERS[code] / "成果物").mkdir(parents=True, exist_ok=True)
+        # Teams のフォルダはある前提
+        (out / "teams" / PROJECT / FOLDERS[code] / "成果物").mkdir(parents=True, exist_ok=True)
     if leftover:
         dest = out / "dest" / PROJECT
         write_review_record(dest / teams_rel(RV_IN_040), COMPLETE[:1])   # 前回の版（指摘1件、印なし）
@@ -156,7 +156,7 @@ def make_scenario(out: Path, *, planned: bool = False, leftover: bool = False, r
     _write_config(out, return_dir=return_dir)
     (out / "delivery.toml").write_text(
         '[delivery]\nname = "シナリオ納品"\nwork_dir = "work"\n'
-        'dest_root = "dest"\nteams_root = "teams"\nown_teams_root = "own_teams"\n\n'
+        'dest_root = "dest"\nteams_root = "teams"\n\n'
         f'[[projects]]\nname = "{PROJECT}"\nroot = "src/{PROJECT}"\nprocesses = {list(codes)!r}\n'.replace("'", '"')
         + ("stamp_documents = true\n" if doc_stamp else ""),
         encoding="utf-8")
@@ -211,8 +211,8 @@ def item_root(out: Path, pname: str) -> Path:
 def make_standard(out: Path, *, missing: bool = False) -> Path:
     """実際に近い納品（3案件・アイテム混在・工程は案件ごと・レビュー複数回）を out に作り直す。
 
-    実際の構成に合わせて、納品先は <発注>\\<工程>（アイテムをまとめる）、顧客の Teams は <四半期>\\<案件>\\<アイテム>、
-    自社の Teams は <案件>\\<四半期>\\<アイテム> にする（README「納品先・Teams のフォルダの書き方」の例）。
+    実際の構成に合わせて、納品先は <発注>\\<工程>（アイテムをまとめる）、顧客の Teams は <四半期>\\<案件>\\<アイテム> にする
+    （README「納品先・Teams のフォルダの書き方」の例）。
     missing: 「よくある不足」（MISSING のファイル）を置かない。
     """
     if out.exists():
@@ -231,16 +231,15 @@ def make_standard(out: Path, *, missing: bool = False) -> Path:
                 write_book(root / rel, f"{name}（シナリオ用）")
         for code in codes:
             (root / FOLDERS[code] / "back").mkdir(parents=True, exist_ok=True)
-            for teams in (out / "teams" / QUARTER / case / item, out / "own_teams" / case / QUARTER / item):
-                (teams / FOLDERS[code] / "成果物").mkdir(parents=True, exist_ok=True)
+            (out / "teams" / QUARTER / case / item / FOLDERS[code] / "成果物").mkdir(parents=True, exist_ok=True)
         procs = ", ".join(f'"{c}"' for c in codes)
         projects.append(
             f'[[projects]]\nname = "{pname}"\nroot = "src/{case}/{item}"\nprocesses = [{procs}]\n'
-            f'dest_dir = "{order}"\nteams_dir = "{case}/{item}"\nown_teams_dir = "{case}/{{quarter}}/{item}"\n')
+            f'dest_dir = "{order}"\nteams_dir = "{case}/{item}"\n')
     _write_config(out)
     (out / "delivery.toml").write_text(
         f'[delivery]\nname = "シナリオ納品"\nwork_dir = "work"\nquarter = "{QUARTER}"\n'
-        'dest_root = "dest"\nteams_root = "teams/{quarter}"\nown_teams_root = "own_teams"\n\n' + "\n".join(projects),
+        'dest_root = "dest"\nteams_root = "teams/{quarter}"\n\n' + "\n".join(projects),
         encoding="utf-8")
     return out
 

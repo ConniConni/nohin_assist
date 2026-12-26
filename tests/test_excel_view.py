@@ -13,7 +13,6 @@ from nohin import deliver as deliver_mod
 from nohin import excel_view, fileops
 from nohin.config import load_config
 from nohin.excel_view import ViewScriptError
-from nohin.manifest import read_manifest
 from tests import test_deliver as td
 from tests.test_deliver import CL_DIFF, CL_NEW, DOC_SAME, run
 
@@ -142,31 +141,6 @@ class DeliverViewTest(DemoBase):
         self.check_ok()
         self.assertTrue(os.access(self.dest / CL_NEW, os.W_OK))
         self.assertFalse(os.access(self.src_new, os.W_OK))
-
-    def test_own_teams_gets_original(self):
-        p = Path(self.dfile)
-        p.write_text(p.read_text(encoding="utf-8").replace("[delivery]\n", '[delivery]\nown_teams_root = "own"\n', 1),
-                     encoding="utf-8")
-        blocked = self.demo / "own" / CL_NEW  # 1件だけ自社の Teams に置けない
-        for r in read_manifest(self.mpath)[0]:
-            if r.dest_rel:
-                (self.demo / "own" / r.dest_rel).parent.mkdir(parents=True, exist_ok=True)
-        real = deliver_mod._place_own
-
-        def place(it, *args):
-            if it.rec.dest_rel == CL_NEW and not blocked.exists() and not self.calls:
-                raise fileops.CopyError("置けない")
-            return real(it, *args)
-
-        with mock.patch.object(deliver_mod, "_place_own", side_effect=place):
-            self.assertEqual(self.deliver("check")[0], 1)
-            self.assertEqual(self.rec(CL_NEW).st_copy, "NG")
-            self.assertIn(NEW_NAME, self.calls[0])  # 納品先は整えておく
-            self.check_ok()
-        self.assertEqual(len(self.calls), 1)
-        self.assertEqual(blocked.read_bytes(), self.src_new.read_bytes())
-        self.assertNotEqual(blocked.read_bytes(), (self.dest / CL_NEW).read_bytes())
-        self.assertIn("自社 Teams: 新規 0 件 / 同じ内容 25 件", self.check_ok())
 
     def test_not_windows_stops_before_copying(self):
         self.runnable.side_effect = excel_view.check_runnable
