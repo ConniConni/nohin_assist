@@ -146,18 +146,12 @@ class StampImageConfigTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_example_matches_defaults(self):
-        self.assertEqual(load_config(ROOT / "config.example.toml").stamp_image, StampImageConfig())
-
     def test_bad_values(self):
         base = (ROOT / "config.example.toml").read_text(encoding="utf-8")
-        for old, new in (('color = "#D42020"', 'color = "red"'), ("diameter = 40", "diameter = 0"),
-                         ("dpi = 1200", "dpi = 10"), ("dept_offset = 0.9", "dept_offset = -1"),
-                         ("name_offset = 1.0", 'name_offset = "1"')):
+        for new in ('color = "red"', "diameter = 0", "dpi = 10", "dept_offset = -1", 'name_offset = "1"'):
             p = Path(self.tmp.name) / "config.toml"
-            self.assertIn(old, base)
-            p.write_text(base.replace(old, new), encoding="utf-8")
-            with self.assertRaises(ConfigError, msg=new):
+            p.write_text(f"{base}\n[stamp_image]\n{new}\n", encoding="utf-8")
+            with self.assertRaisesRegex(ConfigError, f"stamp_image.{new.split()[0]}", msg=new):
                 load_config(p)
 
 

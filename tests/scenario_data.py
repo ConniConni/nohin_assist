@@ -109,7 +109,7 @@ def _write_config(out: Path, *, return_dir: bool = False) -> None:
     cfg = re.sub(r'(?m)^approver = ""', f'approver = "{APPROVER}"', cfg)
     cfg = re.sub(r'(?m)^department = ""', f'department = "{DEPARTMENT}"', cfg)
     if return_dir:
-        cfg = cfg.replace('return_mode = "same_name"', 'return_mode = "return_dir"')
+        cfg += '\n[exchange]\nreturn_mode = "return_dir"\n'
     (out / "config.toml").write_text(cfg, encoding="utf-8")
 
 

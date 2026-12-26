@@ -325,7 +325,8 @@ def load_config(path: str | Path) -> Config:
     old = [k for k in RT_OLD_KEYS if k in rt_raw]
     if old:
         raise ConfigError(f"[review_table] の書き方が変わりました（{', '.join(old)} は使いません）。"
-                          "config.example.toml の [review_table] の部分で置き換えてください。"
+                          "config.toml の [review_table] の節を消してください（消せば今の様式の既定値で読みます。"
+                          "既定値は docs/設定項目の一覧.md）。"
                           "あわせて [review_record] に self_stamp_sides = [\"社内\"] を足してください"
                           "（社外のレビュー記録表はお客様がすべて押すため）")
     for key in RT_LIST_KEYS:

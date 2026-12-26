@@ -386,11 +386,11 @@ class ConfigErrorTest(unittest.TestCase):
     def test_old_review_table_keys_stop(self):
         # v0.1.1 の [review_table] が残っていると新しい見出しの既定値が効かないので、止めて知らせる
         example = (Path(__file__).resolve().parent.parent / "config.example.toml").read_text(encoding="utf-8")
-        old = example.replace("[review_table]\n", '[review_table]\naction_labels = ["処置欄"]\n', 1)
+        old = example + '\n[review_table]\naction_labels = ["処置欄"]\n'
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "config.toml"
             p.write_text(old, encoding="utf-8")
-            with self.assertRaisesRegex(ConfigError, r"書き方が変わりました.*config\.example\.toml.*self_stamp_sides"):
+            with self.assertRaisesRegex(ConfigError, r"書き方が変わりました.*節を消してください.*self_stamp_sides"):
                 load_config(p)
 
 

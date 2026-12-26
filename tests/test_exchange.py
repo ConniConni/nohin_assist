@@ -117,7 +117,7 @@ class ExchangeTest(unittest.TestCase):
 
     def write_config(self, extra: str):
         cfg = self.demo / "config.toml"
-        cfg.write_text(cfg.read_text(encoding="utf-8").replace('return_mode = "same_name"', extra), encoding="utf-8")
+        cfg.write_text(cfg.read_text(encoding="utf-8") + f"\n[exchange]\n{extra}\n", encoding="utf-8")
 
     # ---- send
     def test_send_list_changes_nothing(self):
@@ -402,21 +402,9 @@ class ExchangeConfigTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             src = Path(__file__).resolve().parent.parent / "config.example.toml"
             cfg = Path(d) / "config.toml"
-            cfg.write_text(src.read_text(encoding="utf-8").replace('return_mode = "same_name"',
-                                                                    'return_mode = "mail"'), encoding="utf-8")
-            with self.assertRaises(ConfigError):
+            cfg.write_text(src.read_text(encoding="utf-8") + '\n[exchange]\nreturn_mode = "mail"\n', encoding="utf-8")
+            with self.assertRaisesRegex(ConfigError, "exchange.return_mode"):
                 load_config(cfg)
-
-    def test_defaults_when_section_missing(self):
-        with tempfile.TemporaryDirectory() as d:
-            src = Path(__file__).resolve().parent.parent / "config.example.toml"
-            text = src.read_text(encoding="utf-8")
-            start = text.index("[exchange]")
-            end = text.index("settle_minutes = 2") + len("settle_minutes = 2")
-            cfg = Path(d) / "config.toml"
-            cfg.write_text(text[:start] + text[end:], encoding="utf-8")
-            ex = load_config(cfg).exchange
-            self.assertEqual((ex.return_mode, ex.return_dir, ex.settle_minutes), ("same_name", "返却", 2))
 
 
 if __name__ == "__main__":

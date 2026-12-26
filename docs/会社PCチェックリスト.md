@@ -25,15 +25,14 @@ v0.9.3 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
 - [ ] `py --version` → `Python 3.11.x` 以上
 - [ ] `py -m pip install -r requirements.txt` → `Successfully installed …`（または `Requirement already satisfied`）。**Pillow** が入る
   - 【記録】 Pillow を入れられたか（社内の制限で入らなかった場合はその旨）: ______
-- [ ] `py -m unittest discover -s tests -t .` → `Ran 273 tests` と `OK`（10分ほどかかる）。`OK (skipped=1)` でも、飛ばしたのが `test_linked_backup_root_refuses` なら問題ない（リンクを作る権限がないため）
+- [ ] `py -m unittest discover -s tests -t .` → `Ran 274 tests` と `OK`（10分ほどかかる）。`OK (skipped=1)` でも、飛ばしたのが `test_linked_backup_root_refuses` なら問題ない（リンクを作る権限がないため）
   - 【記録】 かかった時間: ______
 
 ### 0-2. 前の版の設定を引き継ぐ場合（v0.1.x の `config.toml` がある場合だけ）
 
-- [ ] `config.toml` の `[review_table]` の節（`[review_table]` の行から次の見出しの前まで）を、`config.example.toml` の同じ節で置き換える
-      → 置き換える前は `[review_table] の書き方が変わりました` と出て止まる。置き換えると止まらない
+- [ ] `config.toml` の `[review_table]` の節（`[review_table]` の行から次の見出しの前まで）を消す（書かなければ今の様式の既定値で読む）
+      → 消す前は `[review_table] の書き方が変わりました` と出て止まる。消すと止まらない
 - [ ] `config.toml` の `[review_record]` の `self_stamp = true` の下に `self_stamp_sides = ["社内"]` を足す
-- [ ] `config.example.toml` から `[exchange]` と `[stamp_image]` の節をまるごと `config.toml` にコピーする
 - [ ] `config.toml` の `[stamp]` に `department = "<所属>"` を足し、`handler` に自分の名前を書く
 
 ### 0-3. 納品先・Teams のフォルダ名が案件名と違う場合（v0.6.0 から）
@@ -181,7 +180,7 @@ v0.9.3 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
 
 ## 5. Step 4: 印影の画像（Excel のファイルは変更しない）
 
-- [ ] `config.toml` の `[stamp]` に `handler`（自分の名前）と `department`（所属）を書き、`[stamp_image]` があることを確かめる
+- [ ] `config.toml` の `[stamp]` に `handler`（自分の名前）と `department`（所属）を書く（`[stamp_image]` はなくてよい。大きさや色を変えるときだけ [設定項目の一覧](設定項目の一覧.md) から足す）
 - [ ] `bin\stamp-image.bat` → `印影を作りました: …\印影_<名前>_<日付>.png`、`フォント: MS PGothic`（`ほかのフォントで描きました` と出ない）
 - [ ] 試し用の Excel に PNG を「挿入 → 画像」で貼り、図の書式で高さ・幅を `1.41 cm`（40pt）にする。同じシートにクリップスタンプで同じ日付の印を押して並べる
 - [ ] 円の直径と線の太さ（0.25pt）が同じに見える。線がかすれたり太すぎたりしない
@@ -223,11 +222,11 @@ v0.9.3 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
 
 **本物では試さない。** 設計書（パターン①・②）、単体・結合の試験仕様書・成績書を複製してダミーにする。成績書は、消し忘れの斜線があるものも1つ用意する。
 
-- [ ] `config.example.toml` から `[doc_stamp]` の節をまるごと `config.toml` にコピーする（前の版の `[doc_stamp]` があれば置き換える）
+- [ ] `config.toml` に前の版の `[doc_stamp]` の節があれば消す（書かなければ今の様式の既定値を使う）
 - [ ] それぞれのダミーを `bin\inspect.bat` にドロップする（ヒアリングシートの M の確認も兼ねる）
   - 設計書: `更新履歴（設計書）` に版が並び、更新日付のある最後の版に `← 押す版`。`担当 … → 枠 …` が右の部分の担当の捺印欄を指している
   - 試験: `表紙` に仕様書側・成績書側の 作成・審査・承認 の枠。審査と、仕様書の成績書側は `斜線あり`。`日付（変更履歴）` が読めている
-  - `見つからない` と出たら、`[doc_stamp]` のラベルを実物の文字に直す
+  - `見つからない` と出たら、[設定項目の一覧](設定項目の一覧.md) の `[doc_stamp]` から、違うラベルの行を `config.toml` に足して実物の文字に直す
   - 【記録】 違っていたところ（ラベルの文字・枠の位置）: ______
 - [ ] 試し用の `delivery.toml` の案件に `stamp_documents = true` を書き、`py -m nohin collect -d delivery.toml`
 - [ ] `bin\stamp.bat` → `押すドキュメント` に、押す枠・日付・名前・`斜線を消す`・`… から写す` が出て、何も変更されない
