@@ -186,6 +186,27 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("納品コピーのバックアップではない", out)
         self.assertEqual((self.dest / CL_DIFF).read_bytes(), b"dummy")
 
+    def test_new_copy_clears_old_backup(self):
+        """上書き → 納品先を手で消す → 新規コピーのあと、restore で古い版に戻さない（QA管理表 No.2）。"""
+        self.deliver("overwrite")
+        (self.dest / CL_DIFF).unlink()
+        code, out = self.deliver("check")
+        self.assertEqual(code, 0, out)
+        r = self.rec(CL_DIFF)
+        self.assertEqual((r.st_copy, r.backup), ("済", ""))
+        code, out = run("restore", "-d", self.dfile, str(r.no))
+        self.assertEqual(code, 1)
+        self.assertIn("バックアップがありません", out)
+        self.assertEqual((self.dest / CL_DIFF).read_bytes(), b"dummy")
+
+    def test_same_content_keeps_backup(self):
+        """上書きのあとにもう一度実行しても（同じ内容）、上書き前に戻せる。"""
+        self.deliver("overwrite")
+        backup = self.rec(CL_DIFF).backup
+        self.deliver("overwrite")
+        self.assertTrue(backup)
+        self.assertEqual(self.rec(CL_DIFF).backup, backup)
+
     # ---- 設定
     def test_without_dest_root(self):
         text = (self.demo / "delivery.toml").read_text(encoding="utf-8").replace('dest_root = "dest"\n', "")

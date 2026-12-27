@@ -366,6 +366,8 @@ def run_deliver(cfg, delivery: Delivery, mode: str) -> int:
                 rec.backup = str(backup_file(dest, backup_root, dest_parts(rec, delivery)))
             if it.state != SAME:
                 it.hash = copy_verified(src, dest)
+            if it.state == NEW:
+                rec.backup = ""  # 前の上書きの退避先が残っていると、restore で古い版に戻ってしまう
             copied.append(it)
         except (OSError, CopyError) as e:
             errors[rec.id] = f"{type(e).__name__}: {e}"
