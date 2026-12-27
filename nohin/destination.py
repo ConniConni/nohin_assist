@@ -18,10 +18,6 @@ from .redo import restamp_hint, stamp_redo_choice
 WHOLE = "全体"
 
 
-def _ignored(name: str, cfg: Config) -> bool:
-    return any(p.search(name) for p in cfg.layout.ignore_patterns)
-
-
 def _same(a: Path, b: Path, verify: bool) -> bool:
     if verify:
         return sha256_of(a) == sha256_of(b)
@@ -115,7 +111,7 @@ def _check_strays(records: list[Record], cfg: Config, delivery: Delivery, known:
         if not base.is_dir():
             continue
         for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = sorted(d for d in dirnames if not _ignored(d, cfg))
+            dirnames[:] = sorted(d for d in dirnames if not cfg.layout.ignored(d))
             for fn in sorted(filenames):
                 path = Path(dirpath) / fn
                 rel = f"{folder}/{path.relative_to(base).as_posix()}"
@@ -123,7 +119,7 @@ def _check_strays(records: list[Record], cfg: Config, delivery: Delivery, known:
                     out.append(Issue(LEVEL_WARN, folder, "一時ファイルの残り",
                                      f"コピーの途中で止まったときの一時ファイルが残っています（消してください）: {rel}"))
                     continue
-                if _ignored(fn, cfg) or norm_key(rel) in known:
+                if cfg.layout.ignored(fn) or norm_key(rel) in known:
                     continue
                 rows = blank.get((key, norm_key(fn)), [])
                 hint = "（同じ名前の行の納品先(相対)が空です）" if rows else ""

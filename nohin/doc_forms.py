@@ -11,16 +11,14 @@
 
 from __future__ import annotations
 
-import warnings
 from dataclasses import dataclass, field
 import datetime as dt
 from pathlib import Path
 
-from openpyxl import load_workbook
 
 from .config import DocStampConfig
 from .dates import parse_date
-from .review_table import READABLE_EXTS, CellRange, _Merged, norm
+from .review_table import CellRange, _Merged, cell_sheets, norm, open_workbook
 
 SIDE_SPEC = "仕様書側"
 SIDE_REPORT = "成績書側"
@@ -136,36 +134,18 @@ class _Sheet:
         return False
 
 
-def _open(path: Path, res: FormResult):
-    if path.suffix.lower() not in READABLE_EXTS:
-        res.error = f"{path.suffix or '拡張子なし'} は読み取れません（.xlsx / .xlsm のみ）"
-        return None
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            wb = load_workbook(path, data_only=True)
-    except Exception as e:  # 壊れたファイル・パスワード付きなど
-        res.error = f"開けません（壊れている・パスワード付き・Excel 以外の可能性）: {type(e).__name__}"
-        return None
-    res.readable = True
-    return wb
-
-
-def _sheets(wb) -> list:
-    return [ws for ws in wb.worksheets if hasattr(ws, "iter_rows") and hasattr(ws, "merged_cells")]
-
-
 # ---------------------------------------------------------------- 設計書の更新履歴
 
 def read_history(path: str | Path, cfg: DocStampConfig) -> HistoryResult:
     path = Path(path)
     res = HistoryResult(path=path)
-    wb = _open(path, res)
+    wb, res.error = open_workbook(path)
     if wb is None:
         return res
+    res.readable = True
     try:
         names = {norm(x) for x in cfg.history_sheet_names}
-        found = [ws for ws in _sheets(wb) if norm(ws.title) in names]
+        found = [ws for ws in cell_sheets(wb) if norm(ws.title) in names]
         if not found:
             res.manual = f"更新履歴のシートが見つからない（{'・'.join(cfg.history_sheet_names)}）"
             return res
@@ -224,11 +204,12 @@ def _read_versions(sh: _Sheet, res: HistoryResult, cfg: DocStampConfig) -> None:
 def read_cover(path: str | Path, cfg: DocStampConfig) -> CoverResult:
     path = Path(path)
     res = CoverResult(path=path)
-    wb = _open(path, res)
+    wb, res.error = open_workbook(path)
     if wb is None:
         return res
+    res.readable = True
     try:
-        sheets = [_Sheet(ws) for ws in _sheets(wb)]
+        sheets = [_Sheet(ws) for ws in cell_sheets(wb)]
         _read_cover(sheets, res, cfg)
         _read_created_date(sheets, res, cfg)
     finally:

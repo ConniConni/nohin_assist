@@ -19,6 +19,7 @@ from openpyxl.styles.cell_style import StyleArray
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
+from .fileops import is_editing
 from .model import (ATTR_TO_HEADER, COLUMNS, HEADER_TO_ATTR, LEVEL_ERROR, LEVEL_WARN, PLANNED_PREFIX, REDO_CHOICES,
                     STATUS_KEYS, STATUSES, TARGETS, Issue, Record)
 from .output import timestamp
@@ -57,8 +58,7 @@ class ManifestError(Exception):
 
 def ensure_not_open(path: Path) -> None:
     """Excel で開いているときにできる ~$ ファイルがあれば止める。"""
-    candidates = [path.parent / f"~${path.name}", path.parent / f"~${path.name[2:]}"]
-    if any(c.exists() for c in candidates):
+    if is_editing(path):
         raise ManifestError(f"管理表が Excel で開かれています。閉じてから再実行してください: {path}")
     if path.exists():
         try:
@@ -66,6 +66,13 @@ def ensure_not_open(path: Path) -> None:
                 pass
         except PermissionError as e:
             raise ManifestError(f"管理表に書き込めません（開いている可能性があります）: {path}") from e
+
+
+def save_workbook(wb, path: Path) -> None:
+    """一時ファイルに保存してから置き換える（途中で失敗しても、元の管理表は残る）。"""
+    tmp = path.with_name(path.stem + ".tmp.xlsx")
+    wb.save(tmp)
+    tmp.replace(path)
 
 
 def backup_manifest(path: Path, work_dir: Path, label: str) -> Path | None:
@@ -267,9 +274,7 @@ def save_manifest(path: Path, records: list[Record], issues: list[Issue], summar
     if request is not None:
         _write_request(wb, request)
     wb.active = wb.sheetnames.index(SHEET_MAIN)
-    tmp = path.with_name(path.stem + ".tmp.xlsx")
-    wb.save(tmp)
-    tmp.replace(path)
+    save_workbook(wb, path)
 
 
 def _reorder_rows(ws, records: list[Record], row_of: dict[str, int], used: int) -> None:

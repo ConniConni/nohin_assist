@@ -8,6 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .config import Config, ReviewTableConfig
+from .fileops import is_editing
 from .model import (KIND_RV, LEVEL_INFO, LEVEL_WARN, RV_ACTION_DONE, RV_IN_PROGRESS, RV_NO_FINDING, RV_NO_TABLE,
                     RV_UNREAD, TARGET_EXCLUDE, Issue, Record)
 from .review_table import ROLES, ReviewTableResult, range_label, read_review_table
@@ -20,10 +21,6 @@ def _rows_text(rows, describe=lambda r: r.label) -> str:
     if len(rows) > MAX_LIST:
         items.append(f"ほか{len(rows) - MAX_LIST}件")
     return "、".join(items)
-
-
-def _is_editing(path: Path) -> bool:
-    return any((path.parent / n).exists() for n in (f"~${path.name}", f"~${path.name[2:]}"))
 
 
 def _clear(r: Record) -> None:
@@ -51,7 +48,7 @@ def update_review_progress(records: list[Record], cfg: Config, now: str) -> list
             r.rv_state = RV_UNREAD
             issues.append(Issue(LEVEL_WARN, r.project, "記録表読取不可",
                                 f"読み取り中にエラーが起きました（{type(e).__name__}: {e}）: {r.filename}", (r.id,)))
-        if _is_editing(path):
+        if is_editing(path):
             issues.append(Issue(LEVEL_INFO, r.project, "編集中",
                                 f"Excel で開かれている可能性があります（保存前の内容を読んでいるかもしれません）: {r.filename}",
                                 (r.id,)))

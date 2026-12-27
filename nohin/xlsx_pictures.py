@@ -77,16 +77,16 @@ class PlacedPicture:
     center: tuple[int, int] | None  # (row, col) 1 始まり
 
 
-def _local(tag: str) -> str:
+def local_name(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
 
 
-def _rels_path(part: str) -> str:
+def rels_path(part: str) -> str:
     d, n = posixpath.split(part)
     return posixpath.join(d, "_rels", n + ".rels")
 
 
-def _resolve(base_part: str, target: str) -> str:
+def resolve_part(base_part: str, target: str) -> str:
     if target.startswith("/"):
         return target.lstrip("/")
     return posixpath.normpath(posixpath.join(posixpath.dirname(base_part), target))
@@ -94,7 +94,7 @@ def _resolve(base_part: str, target: str) -> str:
 
 def _read_rels(files: dict[str, bytes], part: str) -> list[tuple[str, str, str]]:
     """(Id, Type, 解決したパス) の一覧。"""
-    raw = files.get(_rels_path(part))
+    raw = files.get(rels_path(part))
     if raw is None:
         return []
     root = ET.fromstring(raw)
@@ -102,12 +102,12 @@ def _read_rels(files: dict[str, bytes], part: str) -> list[tuple[str, str, str]]
     for rel in root:
         if rel.get("TargetMode") == "External":
             continue
-        out.append((rel.get("Id", ""), rel.get("Type", ""), _resolve(part, rel.get("Target", ""))))
+        out.append((rel.get("Id", ""), rel.get("Type", ""), resolve_part(part, rel.get("Target", ""))))
     return out
 
 
 def _rel_ids(files: dict[str, bytes], part: str) -> set[str]:
-    raw = files.get(_rels_path(part))
+    raw = files.get(rels_path(part))
     if raw is None:
         return set()
     return {rel.get("Id", "") for rel in ET.fromstring(raw)}
@@ -225,13 +225,13 @@ def placed_pictures(path: str | Path, sheet_name: str) -> list[PlacedPicture]:
     geo = Geometry(files[sheet], files.get("xl/styles.xml"))
     out = []
     for anchor in ET.fromstring(files[drawing]):
-        kind = _local(anchor.tag)
+        kind = local_name(anchor.tag)
         if kind not in ("twoCellAnchor", "oneCellAnchor", "absoluteAnchor"):
             continue
-        pics = [e for e in anchor if _local(e.tag) == "pic"]
+        pics = [e for e in anchor if local_name(e.tag) == "pic"]
         if not pics:
             continue
-        cnv = next((e for e in pics[0].iter() if _local(e.tag) == "cNvPr"), None)
+        cnv = next((e for e in pics[0].iter() if local_name(e.tag) == "cNvPr"), None)
         out.append(PlacedPicture(name=cnv.get("name", "") if cnv is not None else "",
                                  descr=cnv.get("descr", "") if cnv is not None else "",
                                  anchor=kind, center=_center(anchor, kind, geo)))
@@ -242,7 +242,7 @@ def _marker(el) -> tuple[int, int, int, int] | None:
     """<from>/<to> → (col, colOff, row, rowOff)。col・row は 1 始まり。"""
     if el is None:
         return None
-    v = {_local(c.tag): (c.text or "0").strip() for c in el}
+    v = {local_name(c.tag): (c.text or "0").strip() for c in el}
     try:
         return int(v["col"]) + 1, int(v.get("colOff", 0)), int(v["row"]) + 1, int(v.get("rowOff", 0))
     except (KeyError, ValueError):
@@ -250,7 +250,7 @@ def _marker(el) -> tuple[int, int, int, int] | None:
 
 
 def _child(el, name):
-    return next((c for c in el if _local(c.tag) == name), None)
+    return next((c for c in el if local_name(c.tag) == name), None)
 
 
 def _center(anchor, kind: str, geo: Geometry) -> tuple[int, int] | None:
@@ -346,7 +346,7 @@ def _apply(files: dict[str, bytes], sheet_name: str, pictures: list[Picture]) ->
         out[drawing] = (b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
                         b'<xdr:wsDr xmlns:xdr="' + NS_XDR.encode() + b'" xmlns:a="' + NS_A.encode() + b'"></xdr:wsDr>')
         rid = _new_id(_rel_ids(files, sheet))
-        out[_rels_path(sheet)] = _add_rel(get(_rels_path(sheet)), rid, REL_DRAWING,
+        out[rels_path(sheet)] = _add_rel(get(rels_path(sheet)), rid, REL_DRAWING,
                                           posixpath.relpath(drawing, posixpath.dirname(sheet)))
         out[sheet] = _insert_drawing_ref(files[sheet], rid)
         out["[Content_Types].xml"] = _add_override(get("[Content_Types].xml"), "/" + drawing, CT_DRAWING)
@@ -357,7 +357,7 @@ def _apply(files: dict[str, bytes], sheet_name: str, pictures: list[Picture]) ->
                                   b'<Default Extension="png" ContentType="image/png"/>')
     out["[Content_Types].xml"] = ct
 
-    drels_path = _rels_path(drawing)
+    drels_path = rels_path(drawing)
     drels = get(drels_path)
     used = {rel.get("Id", "") for rel in ET.fromstring(drels)} if drels else set()
     dxml = get(drawing)
@@ -482,25 +482,25 @@ def read_pictures(path: str | Path, sheet_name: str, rng: CellRange) -> list[Pic
         rels = {i: p for i, _, p in _read_rels(files, drawing)}
         out = []
         for anchor in ET.fromstring(files[drawing]):
-            kind = _local(anchor.tag)
+            kind = local_name(anchor.tag)
             if kind not in ("twoCellAnchor", "oneCellAnchor", "absoluteAnchor"):
                 continue
-            pic = next((e for e in anchor if _local(e.tag) == "pic"), None)
+            pic = next((e for e in anchor if local_name(e.tag) == "pic"), None)
             if pic is None or not in_range(_center(anchor, kind, geo), rng):
                 continue
-            blip = next((e for e in pic.iter() if _local(e.tag) == "blip"), None)
+            blip = next((e for e in pic.iter() if local_name(e.tag) == "blip"), None)
             media = rels.get(blip.get(f"{{{NS_REL}}}embed", "")) if blip is not None else None
             if not media or media not in names:
                 continue
             data = zf.read(media)
             if not data.startswith(b"\x89PNG"):
                 continue
-            ext = next((e for e in pic.iter() if _local(e.tag) == "ext" and e.get("cx")), None)
+            ext = next((e for e in pic.iter() if local_name(e.tag) == "ext" and e.get("cx")), None)
             if ext is not None:
                 w, h = int(ext.get("cx", 0)), int(ext.get("cy", 0))
             else:
                 w = h = round(40 * EMU_PER_PT)
-            cnv = next((e for e in pic.iter() if _local(e.tag) == "cNvPr"), None)
+            cnv = next((e for e in pic.iter() if local_name(e.tag) == "cNvPr"), None)
             out.append(PictureData(name=cnv.get("name", "") if cnv is not None else "", png=data,
                                    width_emu=w, height_emu=h))
         return out

@@ -12,7 +12,8 @@ import stat
 import subprocess
 from pathlib import Path
 
-EXCEL_EXTS = (".xlsx", ".xlsm", ".xls")
+from .classify import EXCEL_EXTS
+
 MAX_CMDLINE = 30000  # Windows のコマンドラインの上限（32767 文字）より少し小さく
 
 

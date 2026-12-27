@@ -62,6 +62,10 @@ class Layout:
     date_dir_pattern: re.Pattern
     ignore_patterns: tuple[re.Pattern, ...]
 
+    def ignored(self, name: str) -> bool:
+        """読み飛ばすファイル・フォルダの名前か（Excel の一時ファイルなど）。"""
+        return any(p.search(name) for p in self.ignore_patterns)
+
 
 @dataclass(frozen=True)
 class ReviewTableConfig:

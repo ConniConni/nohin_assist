@@ -11,7 +11,7 @@ from pathlib import Path
 
 from openpyxl import load_workbook
 
-from .manifest import SHEET_MAIN, _header_map, backup_manifest, ensure_not_open
+from .manifest import SHEET_MAIN, _header_map, backup_manifest, ensure_not_open, save_workbook
 from .model import (COLUMNS, REDO_CHOICES, REDO_COPY, REDO_PULL, REDO_SELF, REDO_SEND, STATUS_HEADERS, ST_NA,
                     ST_TODO, Record)
 
@@ -95,9 +95,7 @@ def write_rows(path: Path, records: list[Record]) -> None:
             if header in hm and header != "No":
                 v = getattr(rec, attr)
                 ws.cell(row, hm[header], "" if v is None else v)
-    tmp = path.with_name(path.stem + ".tmp.xlsx")
-    wb.save(tmp)
-    tmp.replace(path)
+    save_workbook(wb, path)
 
 
 def stamp_redo_choice(rec: Record) -> str:

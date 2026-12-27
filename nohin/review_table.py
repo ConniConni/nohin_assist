@@ -19,7 +19,6 @@
 
 from __future__ import annotations
 
-import posixpath
 import re
 import unicodedata
 import warnings
@@ -34,6 +33,7 @@ from openpyxl.utils import get_column_letter
 
 from .config import ReviewTableConfig
 from .dates import parse_date, parse_leading_date
+from .xlsx_pictures import NS_MAIN, NS_REL, CellRange, local_name, rels_path, resolve_part
 
 # 行の分類
 ROW_FINDING = "指摘"
@@ -47,7 +47,6 @@ ROLES = (("finding", "finding_labels"), ("finding_date", "finding_date_labels"),
          ("change_stamp", "change_stamp_labels"), ("done_date", "done_date_labels"),
          ("confirm_stamp", "confirm_stamp_labels"))
 
-CellRange = tuple[int, int, int, int]  # (min_row, min_col, max_row, max_col) 1 始まり
 
 
 def norm(value) -> str:
@@ -262,8 +261,25 @@ def _find_header(head: list[tuple], merged: _Merged, cfg: ReviewTableConfig) -> 
     return None
 
 
+def open_workbook(path: Path):
+    """様式の xlsx を値だけ読む形で開く。(ブック, エラー)。開けなければブックは None。"""
+    if path.suffix.lower() not in READABLE_EXTS:
+        return None, f"{path.suffix or '拡張子なし'} は読み取れません（.xlsx / .xlsm のみ）"
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return load_workbook(path, data_only=True), ""
+    except Exception as e:  # 壊れたファイル・パスワード付きなど
+        return None, f"開けません（壊れている・パスワード付き・Excel 以外の可能性）: {type(e).__name__}"
+
+
+def cell_sheets(wb) -> list:
+    """セルのあるシート（グラフだけのシートを除く）。"""
+    return [ws for ws in wb.worksheets if hasattr(ws, "iter_rows") and hasattr(ws, "merged_cells")]
+
+
 def _pick_sheets(wb, cfg: ReviewTableConfig) -> list:
-    sheets = [ws for ws in wb.worksheets if hasattr(ws, "iter_rows") and hasattr(ws, "merged_cells")]
+    sheets = cell_sheets(wb)
     names = {norm(n) for n in cfg.sheet_names}
     chosen = [ws for ws in sheets if norm(ws.title) in names]
     return chosen or sheets  # 名前の合うシートがなければ全シート（先頭から）
@@ -272,15 +288,8 @@ def _pick_sheets(wb, cfg: ReviewTableConfig) -> list:
 def read_review_table(path: str | Path, cfg: ReviewTableConfig) -> ReviewTableResult:
     path = Path(path)
     res = ReviewTableResult(path=path)
-    if path.suffix.lower() not in READABLE_EXTS:
-        res.error = f"{path.suffix or '拡張子なし'} は読み取れません（.xlsx / .xlsm のみ）"
-        return res
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            wb = load_workbook(path, data_only=True)
-    except Exception as e:  # 壊れたファイル・パスワード付きなど
-        res.error = f"開けません（壊れている・パスワード付き・Excel 以外の可能性）: {type(e).__name__}"
+    wb, res.error = open_workbook(path)
+    if wb is None:
         return res
 
     try:
@@ -408,9 +417,6 @@ def _find_review_dates(rows: list[tuple], merged: _Merged, cfg: ReviewTableConfi
 
 # ---------------------------------------------------------------- 画像・図形の一覧（inspect 用）
 
-NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-NS_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-NS_PKG_REL = "http://schemas.openxmlformats.org/package/2006/relationships"
 ANCHORS = ("twoCellAnchor", "oneCellAnchor", "absoluteAnchor")
 OBJECT_KINDS = {"pic": "画像", "sp": "図形", "grpSp": "グループ", "graphicFrame": "グラフ等", "cxnSp": "線"}
 
@@ -432,28 +438,21 @@ class DrawingObject:
         return lab(self.from_cell) if not self.to_cell else f"{lab(self.from_cell)}〜{lab(self.to_cell)}"
 
 
-def _local(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1]
-
-
 def _rels(zf: zipfile.ZipFile, part: str) -> dict[str, tuple[str, str]]:
-    base_dir, name = posixpath.split(part)
-    rel_path = posixpath.join(base_dir, "_rels", name + ".rels")
+    rel_path = rels_path(part)
     if rel_path not in zf.namelist():
         return {}
     root = ET.fromstring(zf.read(rel_path))
     out = {}
     for rel in root:
-        target = rel.get("Target", "")
-        resolved = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join(base_dir, target))
-        out[rel.get("Id")] = (rel.get("Type", ""), resolved)
+        out[rel.get("Id")] = (rel.get("Type", ""), resolve_part(part, rel.get("Target", "")))
     return out
 
 
 def _cell(el) -> tuple[int, int] | None:
     if el is None:
         return None
-    vals = {_local(c.tag): c.text for c in el}
+    vals = {local_name(c.tag): c.text for c in el}
     try:
         return int(vals["row"]) + 1, int(vals["col"]) + 1
     except (KeyError, TypeError, ValueError):
@@ -476,14 +475,14 @@ def list_drawings(path: str | Path) -> list[DrawingObject]:
                     continue
                 root = ET.fromstring(zf.read(target))
                 for anchor in root.iter():
-                    aname = _local(anchor.tag)
+                    aname = local_name(anchor.tag)
                     if aname not in ANCHORS:
                         continue
-                    obj = next((c for c in anchor if _local(c.tag) in OBJECT_KINDS), None)
-                    kind = OBJECT_KINDS.get(_local(obj.tag), "不明") if obj is not None else "不明"
-                    cnv = next((e for e in (obj.iter() if obj is not None else []) if _local(e.tag) == "cNvPr"), None)
-                    frm = next((c for c in anchor if _local(c.tag) == "from"), None)
-                    to = next((c for c in anchor if _local(c.tag) == "to"), None)
+                    obj = next((c for c in anchor if local_name(c.tag) in OBJECT_KINDS), None)
+                    kind = OBJECT_KINDS.get(local_name(obj.tag), "不明") if obj is not None else "不明"
+                    cnv = next((e for e in (obj.iter() if obj is not None else []) if local_name(e.tag) == "cNvPr"), None)
+                    frm = next((c for c in anchor if local_name(c.tag) == "from"), None)
+                    to = next((c for c in anchor if local_name(c.tag) == "to"), None)
                     out.append(DrawingObject(sheet=sh.get("name", ""), kind=kind,
                                              name=cnv.get("name", "") if cnv is not None else "",
                                              anchor=aname, from_cell=_cell(frm), to_cell=_cell(to)))

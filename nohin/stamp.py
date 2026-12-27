@@ -180,23 +180,27 @@ def _finish(p: Plan) -> Plan:
     return p
 
 
-def slot_names(r: Record, cfg) -> dict[str, str]:
+def stamp_names(r: Record, cfg) -> dict[str, str]:
     """欄ごとに押す名前。管理表の「承認者」「対応者」を優先し、空なら config.toml の [stamp] の名前を使う。
 
     管理表の名前は collect で行を作ったときに config.toml から写す。あとから config.toml に名前を書いても
     既存の行は空のままなので、ここで補う。
     """
-    approver = r.approver.strip() or cfg.approver.strip()
     handler = r.handler.strip() or cfg.handler.strip()
-    return {SLOT_CHANGE: approver, SLOT_CONFIRM: handler, SLOT_APPROVAL: approver}
+    approver = r.approver.strip() or cfg.approver.strip()
+    return {**{x: handler for x in HANDLER_ROLES}, **{x: approver for x in APPROVER_ROLES}}
+
+
+def _no_name(role: str) -> str:
+    """押す名前がないときの理由。"""
+    col, key = ("対応者", "handler") if role in HANDLER_ROLES else ("承認者", "approver")
+    return f"管理表の「{col}」と config.toml の [stamp] {key} が空"
 
 
 def _slots(r: Record, res: ReviewTableResult, centers, cfg) -> Plan:
     p = Plan(r, "", sheet=res.sheet)
     selected = cfg.stamp_slots
-    names = slot_names(r, cfg)
-    name_col = {SLOT_CHANGE: "承認者", SLOT_CONFIRM: "対応者", SLOT_APPROVAL: "承認者"}
-    name_key = {SLOT_CHANGE: "approver", SLOT_CONFIRM: "handler", SLOT_APPROVAL: "approver"}
+    names = stamp_names(r, cfg)
 
     def has_picture(rng) -> bool:
         return any(in_range(c, rng) for c in centers)
@@ -217,7 +221,7 @@ def _slots(r: Record, res: ReviewTableResult, centers, cfg) -> Plan:
             why = f"「{raw}」を日付として読めない" if raw.strip() else "空"
             p.waiting.append(f"{label}（{date_label}が{why}）")
         elif not names[role]:
-            p.waiting.append(f"{label}（管理表の「{name_col[role]}」と config.toml の [stamp] {name_key[role]} が空）")
+            p.waiting.append(f"{label}（{_no_name(role)}）")
         else:
             p.stamps.append(Slot(role, where, rng, names[role], when))
 
@@ -255,12 +259,6 @@ def _doc_plan(r: Record, src: Path, cfg, records) -> Plan:
     return _cover_plan(r, src, cfg, records)
 
 
-def _doc_names(r: Record, cfg) -> dict[str, str]:
-    handler = r.handler.strip() or cfg.handler.strip()
-    approver = r.approver.strip() or cfg.approver.strip()
-    return {**{x: handler for x in HANDLER_ROLES}, **{x: approver for x in APPROVER_ROLES}}
-
-
 def _judge_frame(p: Plan, role: str, where: str, fr: Frame, when: date | None, names: dict[str, str],
                  centers, waiting_date: str = "") -> None:
     if fr.text or any(in_range(c, fr.box) for c in centers):
@@ -270,8 +268,7 @@ def _judge_frame(p: Plan, role: str, where: str, fr: Frame, when: date | None, n
     if when is None:
         p.waiting.append(f"{label}（{waiting_date or '日付がない'}）")
     elif not names[role]:
-        col, key = ("対応者", "handler") if role in HANDLER_ROLES else ("承認者", "approver")
-        p.waiting.append(f"{label}（管理表の「{col}」と config.toml の [stamp] {key} が空）")
+        p.waiting.append(f"{label}（{_no_name(role)}）")
     else:
         p.stamps.append(Slot(role, where, fr.box, names[role], when))
 
@@ -290,7 +287,7 @@ def _history_plan(r: Record, src: Path, cfg) -> Plan:
     v = res.target
     p.approval, p.approval_date = v.stamp.box, v.date
     centers = [x.center for x in placed_pictures(src, res.sheet)]
-    _judge_frame(p, ROLE_HANDLER, f"更新履歴 {res.target_no} 番目の版", v.stamp, v.date, _doc_names(r, cfg), centers)
+    _judge_frame(p, ROLE_HANDLER, f"更新履歴 {res.target_no} 番目の版", v.stamp, v.date, stamp_names(r, cfg), centers)
     return p
 
 
@@ -311,7 +308,7 @@ def _cover_plan(r: Record, src: Path, cfg, records) -> Plan:
         p.manual.append(f"{own.side}（「{'・'.join(lacking)}」の枠が見つからない）")
         return p
     centers = [x.center for x in placed_pictures(src, res.sheet)]
-    names = _doc_names(r, cfg)
+    names = stamp_names(r, cfg)
     p.approval, p.approval_date = own.frames[ROLE_CREATE].box, res.date
     for role in roles:
         fr = own.frames[role]

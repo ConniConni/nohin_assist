@@ -16,10 +16,6 @@ class ScannedFile:
     rel: str  # プロジェクトルートからの相対パス（/ 区切り）
 
 
-def _ignored(name: str, cfg: Config) -> bool:
-    return any(p.search(name) for p in cfg.layout.ignore_patterns)
-
-
 def scan_project(project: Project, cfg: Config) -> tuple[list[ScannedFile], list[Issue]]:
     files: list[ScannedFile] = []
     issues: list[Issue] = []
@@ -32,7 +28,7 @@ def scan_project(project: Project, cfg: Config) -> tuple[list[ScannedFile], list
 
     found_codes: dict[str, list[str]] = {}
     for entry in sorted(root.iterdir(), key=lambda p: p.name):
-        if not entry.is_dir() or _ignored(entry.name, cfg):
+        if not entry.is_dir() or cfg.layout.ignored(entry.name):
             continue
         m = cfg.layout.process_dir_pattern.search(entry.name)
         if not m:
@@ -83,14 +79,14 @@ def _walk_process(project: Project, proc_dir: Path, cfg: Config) -> list[Scanned
 
 def _subdirs(d: Path, cfg: Config) -> list[Path]:
     return sorted((p for p in d.iterdir()
-                   if p.is_dir() and p.name.lower() not in cfg.layout.excluded_dirs and not _ignored(p.name, cfg)),
+                   if p.is_dir() and p.name.lower() not in cfg.layout.excluded_dirs and not cfg.layout.ignored(p.name)),
                   key=lambda p: p.name)
 
 
 def _files_in(project: Project, d: Path, cfg: Config) -> list[ScannedFile]:
     out = []
     for path in sorted((p for p in d.iterdir() if p.is_file()), key=lambda p: p.name):
-        if _ignored(path.name, cfg):
+        if cfg.layout.ignored(path.name):
             continue
         out.append(ScannedFile(project=project, path=path, rel=path.relative_to(project.root).as_posix()))
     return out
