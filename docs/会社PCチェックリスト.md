@@ -26,7 +26,7 @@ v0.10.0 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
 - [ ] `py --version` → `Python 3.11.x` 以上
 - [ ] `py -m pip install -r requirements.txt` → `Successfully installed …`（または `Requirement already satisfied`）。**Pillow** が入る
   - 【記録】 Pillow を入れられたか（社内の制限で入らなかった場合はその旨）: ______
-- [ ] `py -m unittest discover -s tests -t .` → `Ran 289 tests` と `OK`（10分ほどかかる）。`OK (skipped=1)` でも、飛ばしたのが `test_linked_backup_root_refuses` なら問題ない（リンクを作る権限がないため）
+- [ ] `py -m unittest discover -s tests -t .` → `Ran 293 tests` と `OK`（10分ほどかかる）。`OK (skipped=1)` でも、飛ばしたのが `test_linked_backup_root_refuses` なら問題ない（リンクを作る権限がないため）
   - 【記録】 かかった時間: ______
 
 ### 0-2. 前の版の設定を引き継ぐ場合
@@ -67,10 +67,10 @@ v0.9.3 の管理表がある場合は、作り直さずに続きから使える�
 ## 1. ダミーデータで動作確認（実データには触れない）
 
 - [ ] `py -m tests.dummy demo` → `ダミーを作成しました`
-- [ ] `bin\collect.bat demo\delivery.toml` → `全 67 行（対象 64 / 要確認 2 / 除外 1）`、`エラー 2 件 / 警告 10 件 / 情報 4 件`
+- [ ] `bin\collect.bat demo\delivery.toml` → `全 67 行（対象 64 / 要確認 2 / 除外 1）`、`エラー 2 件 / 警告 9 件 / 情報 4 件`
 - [ ] `bin\collect-new.bat demo\delivery.toml` → `n` → `Cancelled. Nothing was changed.` と出て、管理表の更新日時が変わらない
 - [ ] もう一度 `bin\collect-new.bat demo\delivery.toml` → `y` → `管理表を作り直します。以前の管理表: …` と出て、件数は `collect.bat` のときと同じ。前の管理表が `demo\work\_backup\<日時>_collect-new\` にある
-- [ ] `py -m tests.verify_demo` → `照合結果: 50/50 件 一致`
+- [ ] `py -m tests.verify_demo` → `照合結果: 49/49 件 一致`
 - [ ] `bin\deliver.bat demo\delivery.toml` → `コピー対象（自動）: 25 件`、`新規 23 件 / 同じ内容 1 件 / 内容が違う 1 件`
 - [ ] `bin\deliver-check.bat demo\delivery.toml` → `1件もコピーせずに止めました`
 - [ ] `bin\deliver-overwrite.bat demo\delivery.toml` → `y` → `コピーしました: 新規 23 件、上書き（退避してから）1 件。同じ内容で済にしたもの 1 件`

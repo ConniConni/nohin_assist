@@ -1,4 +1,7 @@
-"""納品先のチェック。dest_root があれば collect・report・deliver のたびに同じ警告を出す。
+"""納品先のチェック。dest_root があれば、管理表を更新するコマンドのたびに同じ警告を出す。
+
+納品コピーを始めるまでは、納品先のフォルダを読まない（洗い出しや捺印を、納品先の状態に左右されないようにする）。
+納品先を読めないときは、止まらずに警告を出す。警告が残る間は「完了」にならない。
 
 警告の文には日時・ハッシュ・件数など変わる値を入れない（「確認済」を引き継ぐため）。
 """
@@ -11,7 +14,7 @@ from pathlib import Path
 from .checks import MAX_PATH
 from .config import Config, Delivery
 from .fileops import TMP_SUFFIX, dest_parts, dest_path, norm_key, sha256_of
-from .model import (LEVEL_INFO, LEVEL_WARN, ST_DONE, TARGET_AUTO, TARGET_CHECK, TARGET_EXCLUDE, TARGET_MANUAL,
+from .model import (LEVEL_INFO, LEVEL_WARN, ST_DONE, ST_NA, ST_NG, TARGET_AUTO, TARGET_CHECK, TARGET_EXCLUDE, TARGET_MANUAL,
                     Issue, Record)
 from .redo import restamp_hint, stamp_redo_choice
 
@@ -24,12 +27,35 @@ def _same(a: Path, b: Path, verify: bool) -> bool:
     return a.stat().st_size == b.stat().st_size
 
 
+def _error_name(e: OSError) -> str:
+    """警告に書く理由。変わる値は入れず、種類と、Windows なら WinError の番号だけにする。"""
+    code = getattr(e, "winerror", None)
+    return type(e).__name__ + (f"・WinError {code}" if code else "")
+
+
+def _delivery_started(records: list[Record]) -> bool:
+    """納品先を見る段階か。False のときは納品コピーが残っているので、見なくても「完了」にはならない。
+
+    「やり直し」で「未」に戻した行は、ハッシュが残っているので分かる。
+    """
+    if any(r.st_copy in (ST_DONE, ST_NG) or r.copy_hash for r in records):
+        return True
+    return all(r.st_copy == ST_NA for r in records if r.target in (TARGET_AUTO, TARGET_MANUAL))
+
+
 def check_destination(records: list[Record], cfg: Config, delivery: Delivery) -> list[Issue]:
     root = delivery.dest_root
     if root is None:
         return []
     issues: list[Issue] = []
-    if not root.is_dir():
+    readable = _delivery_started(records)
+    try:
+        missing = readable and not root.is_dir()
+    except OSError as e:
+        readable = missing = False
+        issues.append(Issue(LEVEL_WARN, WHOLE, "納品先の読取不可",
+                            f"納品先のフォルダを読めないため、納品先を確かめていません（{_error_name(e)}）: {root}"))
+    if missing:
         # まだ納品していなければ情報だけ。ただし納品コピーが済の行（dest_root を直した・フォルダを消したなど）と、
         # 納品先(相対)が不正な行は、下の行ごとの点検で警告する
         issues.append(Issue(LEVEL_INFO, WHOLE, "納品先のフォルダなし",
@@ -47,12 +73,13 @@ def check_destination(records: list[Record], cfg: Config, delivery: Delivery) ->
             continue
         if parts:
             known.add(norm_key("/".join(parts)))
-        issues += _check_row(r, delivery, verify)
-    issues += _check_strays(records, cfg, delivery, known)
+        issues += _check_row(r, delivery, verify, readable)
+    if readable:
+        issues += _check_strays(records, cfg, delivery, known)
     return issues
 
 
-def _check_row(r: Record, delivery: Delivery, verify: bool) -> list[Issue]:
+def _check_row(r: Record, delivery: Delivery, verify: bool, readable: bool) -> list[Issue]:
     dest = dest_path(delivery, r)
     if dest is None or r.target == TARGET_CHECK:
         return []
@@ -61,14 +88,14 @@ def _check_row(r: Record, delivery: Delivery, verify: bool) -> list[Issue]:
     if len(str(dest)) >= MAX_PATH:
         out.append(Issue(LEVEL_WARN, r.project, "パス長",
                          f"納品先のパスが{MAX_PATH}文字以上です（{len(str(dest))}文字）: {r.dest_rel}", ids))
-    if r.st_copy != ST_DONE:
+    if r.st_copy != ST_DONE or not readable:
         return out
-    if not dest.is_file():
-        return out + [Issue(LEVEL_WARN, r.project, "納品先なし",
-                            f"納品コピーが済ですが、納品先にファイルがありません: {r.dest_rel}", ids)]
     src = Path(r.src) if r.src else None
-    src_ok = src is not None and src.is_file()
     try:
+        if not dest.is_file():
+            return out + [Issue(LEVEL_WARN, r.project, "納品先なし",
+                                f"納品コピーが済ですが、納品先にファイルがありません: {r.dest_rel}", ids)]
+        src_ok = src is not None and src.is_file()
         if r.target == TARGET_AUTO and r.copy_hash:
             if verify:
                 # VBA で表示を整えた納品先は、整えたあとのハッシュ（納品先ハッシュ）と比べる
@@ -89,7 +116,7 @@ def _check_row(r: Record, delivery: Delivery, verify: bool) -> list[Issue]:
                              f"納品先のファイルが元ファイルと違います: {r.filename}", ids))
     except OSError as e:
         out.append(Issue(LEVEL_WARN, r.project, "納品先の読取不可",
-                         f"納品先か原本を読めません（{type(e).__name__}）: {r.dest_rel}", ids))
+                         f"納品先か原本を読めません（{_error_name(e)}）: {r.dest_rel}", ids))
     return out
 
 
@@ -108,9 +135,20 @@ def _check_strays(records: list[Record], cfg: Config, delivery: Delivery, known:
             blank.setdefault((folder, norm_key(r.filename)), []).append(r)
     for key, folder in folders.items():
         base = delivery.dest_root.joinpath(*folder.split("/"))
-        if not base.is_dir():
+
+        def unreadable(e: OSError, base: Path = base, folder: str = folder) -> None:
+            where = Path(e.filename).relative_to(base).as_posix() if e.filename else "."
+            rel = folder if where == "." else f"{folder}/{where}"
+            out.append(Issue(LEVEL_WARN, folder, "納品先の読取不可",
+                             f"納品先のフォルダを読めないため、管理表にないファイルを確かめていません（{_error_name(e)}）: {rel}"))
+
+        try:
+            if not base.is_dir():
+                continue
+        except OSError as e:
+            unreadable(e)
             continue
-        for dirpath, dirnames, filenames in os.walk(base):
+        for dirpath, dirnames, filenames in os.walk(base, onerror=unreadable):
             dirnames[:] = sorted(d for d in dirnames if not cfg.layout.ignored(d))
             for fn in sorted(filenames):
                 path = Path(dirpath) / fn

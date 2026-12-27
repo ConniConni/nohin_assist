@@ -162,11 +162,15 @@ EXPECTED_ISSUES: list[tuple[str, str, str, str]] = [
     ("警告", "案件A", "指摘欄が空の行に記入", "SD作成_A.xlsx"),
     ("警告", "案件A", "指摘表なし", "試験結果報告書_A.xlsx"),
     ("警告", "案件C", "承認欄なし", "UD作成_C.xlsx"),
-    ("警告", "案件A", "管理表にないファイル", "案件A/040.設計/古い資料.xlsx"),
     ("情報", "案件A", "全角括弧", "SD仕様書（社内）（2回目）"),
     ("情報", "案件A", "規則外（対象外）", "メモ.txt"),
     ("情報", "案件A", "指摘0件", "UD消化_A.xlsx"),
     ("情報", "案件A", "指摘0件", "試験結果報告書_A.xlsx"),
+]
+
+# 納品コピーを始めたあとにだけ、上に加えて出るべきもの（納品先を見るのは、納品コピーを始めてから）
+EXPECTED_ISSUES_DELIVERED: list[tuple[str, str, str, str]] = [
+    ("警告", "案件A", "管理表にないファイル", "案件A/040.設計/古い資料.xlsx"),
 ]
 
 # 件数: (全行, 自動, 手動, 除外, 要確認)
@@ -225,11 +229,11 @@ def _read_issues(path: Path) -> list[tuple[str, str, str, str, str]]:
     return [tuple("" if v is None else str(v) for v in row[:5]) for row in ws.iter_rows(min_row=2, values_only=True)]
 
 
-def _verify_issues(issues) -> list[Result]:
+def _verify_issues(issues, expected=EXPECTED_ISSUES) -> list[Result]:
     """警告シート全体: 期待どおりのものが出ていて、余計なものが出ていないか。"""
     results: list[Result] = []
     remaining = list(issues)
-    for n, (lv, proj, cat, text) in enumerate(EXPECTED_ISSUES, start=1):
+    for n, (lv, proj, cat, text) in enumerate(expected, start=1):
         hit = next((i for i in remaining if i[0] == lv and i[1] == proj and i[2] == cat and text in i[3]), None)
         if hit:
             remaining.remove(hit)
@@ -266,7 +270,7 @@ def verify_deliver(demo_dir: Path) -> list[Result]:
         results.append(Result(c.id, c.setup, c.expectation(), "、".join(actual), ok))
     copied = sum(1 for r in records if r.st_copy == "済")
     results.append(Result("T-2", "納品コピーが済の行", f"{EXPECTED_COPIED} 件", f"{copied} 件", copied == EXPECTED_COPIED))
-    results += _verify_issues(_read_issues(delivery.manifest_path))
+    results += _verify_issues(_read_issues(delivery.manifest_path), EXPECTED_ISSUES + EXPECTED_ISSUES_DELIVERED)
     return results
 
 
@@ -360,8 +364,11 @@ def to_markdown(results: list[Result] | None = None) -> str:
               "collect のあと `deliver --mode check`（内容の違うファイルがあるので止まる）→ `deliver --mode overwrite` を実行し、"
               "`python -m tests.verify_demo --stage deliver` で照合する。",
               "納品先 `demo/dest/` には、collect の前から次のファイルを置いてある: 原本と同じ内容（D-1）、"
-              "原本と内容が違う（D-2）、管理表にないファイル（W の「管理表にないファイル」）、Excel の一時ファイル（無視される）。",
-              "警告シートは collect のあとと同じになる。",
+              "原本と内容が違う（D-2）、管理表にないファイル（下の警告）、Excel の一時ファイル（無視される）。",
+              "警告シートには、collect のあとと同じものに加えて、次のものが出る（納品先を見るのは、納品コピーを始めてから）。",
+              "", "| ID | 区分 | 案件 | 種類 | 内容に含まれる文字列 |", "|---|---|---|---|---|",
+              *(f"| W-{n} | {lv} | {proj} | {cat} | {text} |" for n, (lv, proj, cat, text)
+                in enumerate(EXPECTED_ISSUES_DELIVERED, start=len(EXPECTED_ISSUES) + 1)),
               "", "| ID | 案件 | ファイル（相対パス） | 仕込んだ内容 | 期待結果 |", "|---|---|---|---|---|"]
     for c in DELIVER_CASES:
         lines.append(f"| {c.id} | {c.project} | `{c.rel}` | {c.setup} | {c.expectation()} |")

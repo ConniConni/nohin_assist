@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import os
 import tempfile
 import unicodedata
 import unittest
@@ -13,8 +14,10 @@ from openpyxl import load_workbook
 from nohin import fileops
 from nohin.cli import main
 from nohin.config import load_config, load_delivery
+from nohin.destination import _delivery_started
 from nohin.fileops import norm_key
 from nohin.manifest import read_manifest
+from nohin.model import Record
 from tests.dummy import cl_name, make_demo, touch
 
 CL_DIFF = f"案件A/040.設計/成果物/{cl_name('040', '社外', 1, 'A')}"   # demo で納品先に違う内容を置いた行
@@ -76,6 +79,26 @@ class DeliverTest(unittest.TestCase):
     def snapshot(self):
         files = [p for base in (self.demo / "src", self.dest, self.work) for p in base.rglob("*") if p.is_file()]
         return {str(p): p.stat().st_mtime_ns for p in files}
+
+    def start_delivery(self):
+        """納品コピーを始めた状態にする（納品先を見るのは、済の行ができてから）。"""
+        self.edit("調査検討書_A.xlsx", 納品コピー="済")   # DOC_SAME。納品先に同じ内容がある
+
+    @contextlib.contextmanager
+    def unreadable_dest(self, below=""):
+        """納品先（below ならその下だけ）を読めない状態にする。権限の付け方は OS で違うので、読む関数を差し替える。"""
+        top = str(self.delivery.dest_root / below)
+
+        def guard(real):
+            def call(p, *a, **k):
+                if str(p) == top or str(p).startswith(top + os.sep):
+                    raise PermissionError(13, "Permission denied", str(p))
+                return real(p, *a, **k)
+            return call
+
+        with mock.patch.object(Path, "is_dir", guard(Path.is_dir)), mock.patch.object(Path, "is_file", guard(Path.is_file)), \
+                mock.patch.object(os, "scandir", guard(os.scandir)):
+            yield
 
     # ---- list
     def test_list_changes_nothing(self):
@@ -222,6 +245,7 @@ class DeliverTest(unittest.TestCase):
         for p in sorted(self.dest.rglob("*"), reverse=True):
             p.unlink() if p.is_file() else p.rmdir()
         self.dest.rmdir()
+        self.start_delivery()
         run("report", "-d", self.dfile)
         self.assertIn("納品先のフォルダなし", self.cats())
         self.deliver("check")
@@ -229,13 +253,69 @@ class DeliverTest(unittest.TestCase):
 
     # ---- 納品先のチェック
     def test_stray_file_and_ignored_temp(self):
+        self.start_delivery()
+        run("report", "-d", self.dfile)
         msgs = [i[3] for i in self.issues() if i[2] == "管理表にないファイル"]
         self.assertEqual(len(msgs), 1)
         self.assertIn("古い資料.xlsx", msgs[0])
         self.assertFalse(any("~$" in i[3] for i in self.issues()))
 
+    def test_destination_is_not_read_before_delivery(self):
+        """納品コピーを始めるまでは、納品先を読めなくても、どのコマンドも変わらず動く。"""
+        self.assertNotIn("管理表にないファイル", self.cats())
+        self.edit(cl_name("030", "社内", 1, "B"), **{"納品先(相対)": "案件B/../../outside.xlsx"})
+        with self.unreadable_dest():
+            for args in (["collect"], ["report"], ["stamp"], ["send"], ["pull"], ["cleanup"], ["collect", "--new"]):
+                code, out = run(args[0], "-d", self.dfile, *args[1:])
+                self.assertEqual(code, 1 if args == ["cleanup"] else 0, out)
+                self.assertNotIn("納品先の読取不可", out)
+                if args == ["report"]:   # 納品先を読まなくても分かる間違いは、今までどおり知らせる
+                    self.assertIn("納品先が不正", self.cats())
+
+    def test_unreadable_destination_is_a_warning(self):
+        self.edit(MISNAMED, 対象="手動", **{"納品先(相対)": "案件A/040.設計/成果物/" + MISNAMED})
+        self.deliver("overwrite")
+        with self.unreadable_dest():
+            for name in ("collect", "report", "stamp", "send", "pull"):
+                code, out = run(name, "-d", self.dfile)
+                self.assertEqual(code, 0, out)
+            self.assertEqual(self.cats().count("納品先の読取不可"), 1)   # 行ごとには出さない
+            self.assertNotIn("納品先なし", self.cats())
+            code, out = run("report", "-d", self.dfile)
+            self.assertIn("判定: 未完了", out)
+            self.assertIn("納品先を確かめていません（PermissionError）", out)
+            code, out = self.deliver("list")
+            self.assertEqual(code, 0, out)
+            self.assertIn(f"{MISNAMED}  納品先: 読めない", out)
+        self.assertEqual(self.rec(CL_NEW).st_copy, "済")
+        run("report", "-d", self.dfile)
+        self.assertNotIn("納品先の読取不可", self.cats())
+        self.assertIn("管理表にないファイル", self.cats())
+
+    def test_unreadable_folder_in_destination(self):
+        self.start_delivery()
+        with self.unreadable_dest("案件A/040.設計"):
+            code, out = run("report", "-d", self.dfile)
+        self.assertEqual(code, 0, out)
+        msgs = [i[3] for i in self.issues() if i[2] == "納品先の読取不可"]
+        self.assertEqual(len(msgs), 1, msgs)
+        self.assertIn("案件A/040.設計", msgs[0])
+
+    def test_when_destination_is_checked(self):
+        """見ないのは、納品コピーが残っていて「完了」にならない間だけ。"""
+        def started(*rows):
+            return _delivery_started([Record(id=str(i), target=t, st_copy=c, copy_hash=h)
+                                      for i, (t, c, h) in enumerate(rows)])
+        self.assertFalse(started(("自動", "未", ""), ("自動", "不要", "")))
+        self.assertTrue(started(("自動", "未", ""), ("自動", "済", "")))
+        self.assertTrue(started(("自動", "未", ""), ("自動", "NG", "")))     # 途中で失敗した
+        self.assertTrue(started(("自動", "未", "abc")))                      # やり直しで「未」に戻した
+        self.assertTrue(started(("自動", "未", ""), ("除外", "済", "")))     # 納品したあとで除外にした
+        self.assertTrue(started(("自動", "不要", ""), ("除外", "未", "")))   # コピーするものがなく、完了になりうる
+
     def test_leftover_temp_file_warning(self):
         touch(self.dest / (CL_NEW + fileops.TMP_SUFFIX))
+        self.start_delivery()
         run("report", "-d", self.dfile)
         self.assertIn("一時ファイルの残り", self.cats())
 
@@ -245,6 +325,7 @@ class DeliverTest(unittest.TestCase):
         # 同じ行の納品先に、大文字・小文字と文字の表し方だけが違う名前で置いても「管理表にない」にならない
         rel = unicodedata.normalize("NFD", CL_NEW.replace("_B.xlsx", "_b.XLSX"))
         touch(self.dest / rel)
+        self.start_delivery()
         run("report", "-d", self.dfile)
         strays = [i[3] for i in self.issues() if i[2] == "管理表にないファイル"]
         self.assertEqual(len(strays), 1, strays)  # demo の「古い資料.xlsx」だけ
@@ -355,6 +436,7 @@ class DeliverTest(unittest.TestCase):
         # 納品先(相対)を入れずに手で置くと、案内付きで「管理表にないファイル」になる
         placed = self.dest / "案件A" / "040.設計" / "成果物" / MISNAMED
         touch(placed, b"wrong version")
+        self.start_delivery()
         run("report", "-d", self.dfile)
         hit = [i for i in self.issues() if i[2] == "管理表にないファイル" and MISNAMED in i[3]]
         self.assertEqual(len(hit), 1)

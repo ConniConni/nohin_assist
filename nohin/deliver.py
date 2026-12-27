@@ -145,15 +145,15 @@ def classify_rows(records: list[Record], cfg, delivery: Delivery, issues: list[I
         dest = delivery.dest_root.joinpath(*parts)
         if r.target == TARGET_MANUAL:
             it = Item(r, CAT_MANUAL, dest=dest)
-            if not dest.is_file():
-                it.state = "なし"
-            elif src is not None and src.is_file():
-                try:
+            try:
+                if not dest.is_file():
+                    it.state = "なし"
+                elif src is not None and src.is_file():
                     it.state = _state(src, dest)
-                except OSError as e:
-                    it.state, it.note = "読めない", type(e).__name__
-            else:
-                it.state = "あり（元ファイルなし）"
+                else:
+                    it.state = "あり（元ファイルなし）"
+            except OSError as e:
+                it.state, it.note = "読めない", type(e).__name__
             items.append(it)
             continue
         pending = [STATUS_HEADERS[k] for k in PREREQ_KEYS if getattr(r, k) not in (ST_DONE, ST_NA)]
