@@ -12,10 +12,13 @@
 from __future__ import annotations
 
 import math
+import sys
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from .config import StampImageConfig
+from .dates import parse_date
 
 PT_PER_INCH = 72
 MS_PGOTHIC_NAMES = ("MS PGothic", "ＭＳ Ｐゴシック")
@@ -200,3 +203,44 @@ def _draw(dept: str, date_text: str, name: str, cfg: StampImageConfig):
         if ln.text:
             draw.text((c, c + ln.y * s), ln.text, font=fonts.get(ln.size), fill=color, anchor="mm")
     return img, lay, fonts
+
+
+# ---------------------------------------------------------------- stamp-image
+
+def run_stamp_image(cfg, dept: str | None = None, date_arg: str | None = None, name: str | None = None,
+                    output: str | None = None) -> int:
+    """印影の画像（PNG）を作る。中身を確かめるためのもので、Excel には貼らない。"""
+    si = cfg.stamp_image
+    dept = cfg.department if dept is None else dept
+    name = cfg.handler if name is None else name
+    if not name.strip():
+        print("エラー: 名前がありません。--name で指定するか、config.toml の [stamp] に handler を書いてください",
+              file=sys.stderr)
+        return 2
+    if date_arg:
+        d = parse_date(date_arg)
+        if d is None:
+            print(f"エラー: --date を日付として読めません: {date_arg}（例: 2026-11-30）", file=sys.stderr)
+            return 2
+    else:
+        d = datetime.now().date()
+    date_text = d.strftime(si.date_format)
+    out = Path(output or f"印影_{name.strip()}_{d.strftime('%Y%m%d')}.png").resolve()
+    try:
+        res = render(dept, date_text, name.strip(), si, out)
+    except StampImageError as e:
+        print(f"エラー: {e}", file=sys.stderr)
+        return 2
+    print(f"印影を作りました: {res.path}")
+    print(f"  大きさ: 直径 {si.diameter:g}pt（{res.pixels}×{res.pixels} 画素・{si.dpi}dpi）、線 {si.line:g}pt、色 {si.color}")
+    print(f"  フォント: {res.font}")
+    if not res.exact_font:
+        print("  ※ MS Pゴシックが見つからないため、ほかのフォントで描きました（会社 PC の見た目とは違います）")
+    code = 0
+    for ln in res.layout.lines:
+        size = f"{ln.size:g}pt" + (f"（指定 {ln.base:g}pt から小さくした）" if ln.shrunk else "")
+        print(f"  {ln.role}: 「{ln.text}」 {size}")
+        if not ln.fits:
+            print(f"    ※ いちばん小さくしても円からはみ出します。{ln.role}を短くしてください")
+            code = 1
+    return code
