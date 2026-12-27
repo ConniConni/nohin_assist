@@ -1,6 +1,7 @@
-"""collect・report・deliver・restore で共通の更新処理。
+"""管理表を更新するコマンド（collect・report・deliver・restore・send・pull・stamp・cleanup）で共通の更新処理。
 
-記録表の読み取り → 整合チェック → 納品先のチェック → 客先 Teams のチェック → 確認済の引き継ぎ → 集計。
+記録表の読み取り → 整合チェック → 納品先のチェック → 客先 Teams のチェック → 未着の行のチェック
+→ 確認済の引き継ぎ → 集計 → 捺印依頼の一覧。
 """
 
 from __future__ import annotations

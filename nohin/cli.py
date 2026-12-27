@@ -24,6 +24,7 @@ from .config import ConfigError, find_config, find_config_for_inspect, load_conf
 from .deliver import MODES, run_deliver, run_restore
 from .exchange import PULL_MODES, SEND_MODES, run_pull, run_send
 from .manifest import ManifestError
+from .stamp import STAMP_MODES, run_stamp
 
 
 def _load(args):
@@ -71,8 +72,6 @@ def cmd_cleanup(args) -> int:
 
 
 def cmd_stamp(args) -> int:
-    from .stamp import run_stamp
-
     cfg, delivery = _load(args)
     return run_stamp(cfg, delivery, args.mode)
 
@@ -142,9 +141,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="list: 一覧のみ（既定）/ delete: 判定が「完了」のときだけ消す（元に戻せない）")
     p.set_defaults(func=cmd_cleanup)
 
-    p = sub.add_parser("stamp", help="社内レビュー記録表の捺印欄に印影を貼る（既定は一覧を出すだけ）")
+    p = sub.add_parser("stamp", help="社内レビュー記録表・ドキュメントの捺印欄に印影を貼る（既定は一覧を出すだけ）")
     common(p)
-    p.add_argument("--mode", choices=("list", "overwrite"), default="list",
+    p.add_argument("--mode", choices=STAMP_MODES, default="list",
                    help="list: 一覧のみ（既定）/ overwrite: 原本を退避してから印影を貼る")
     p.set_defaults(func=cmd_stamp)
 
