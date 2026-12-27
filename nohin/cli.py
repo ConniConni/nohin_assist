@@ -34,6 +34,7 @@ from .fileops import STATS, reset_stats
 from .manifest import ManifestError, backup_manifest, ensure_not_open, read_manifest, save_manifest
 from .redo import apply_redo
 from .model import KIND_DOC, LEVEL_INFO, Issue, Record, sort_key
+from .output import now_text, print_stats
 from .refresh import refresh as _refresh
 from .review_table import ROW_NO_FINDING_MARK, list_drawings, range_label, read_review_table
 from .scan import scan_project
@@ -63,7 +64,7 @@ def cmd_collect(args) -> int:
     started = time.monotonic()
     reset_stats()
     cfg, delivery = _load(args)
-    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    now = now_text()
     scanned_records: list[Record] = []
     scan_issues: list[Issue] = []
     for proj in delivery.projects:
@@ -119,8 +120,7 @@ def cmd_collect(args) -> int:
 
 def _print_stats(started: float) -> None:
     if STATS.files:
-        print(f"処理時間: {time.monotonic() - started:.1f} 秒（ハッシュを計算したファイル: {STATS.files} 件・"
-              f"合計 {STATS.bytes / 1024 / 1024:.1f} MB）")
+        print_stats(print, started)
 
 
 def _print_check_names(records: list[Record], scan_issues: list[Issue], cfg, delivery) -> int:
@@ -147,7 +147,7 @@ def cmd_report(args) -> int:
     records, confirmed = read_manifest(path)
     for line in apply_redo(path, records, delivery.work_dir):
         print(line)
-    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    now = now_text()
     summary, issues = _refresh(records, cfg, delivery, [], confirmed, now)
     save_manifest(path, records, issues, summary.rows, confirmed, request=summary.request)
     print(f"管理表のサマリー・警告を更新しました: {path}")

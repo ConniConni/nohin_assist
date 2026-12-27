@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime
 
 from .model import (KIND_RV, RV_ACTION_DONE, RV_IN_PROGRESS, RV_NO_FINDING, RV_NO_TABLE, RV_UNREAD, LEVEL_ERROR, LEVEL_INFO, LEVEL_WARN, STATUS_HEADERS, STATUS_KEYS, ST_DONE, ST_NA, ST_NG,
                     ST_TODO, TARGET_CHECK, TARGET_EXCLUDE, TARGET_MANUAL, TARGET_AUTO, Issue, Record)
+from .output import now_text
 
 
 @dataclass
@@ -68,7 +68,7 @@ def summarize(delivery_name: str, records: list[Record], issues: list[Issue],
         reasons.append("対象の行がありません")
     complete = not reasons
 
-    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    now = now_text()
     rows: list[list] = [
         ["■ 納品管理表 サマリー"],
         ["納品名", delivery_name],

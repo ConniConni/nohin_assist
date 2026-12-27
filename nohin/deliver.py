@@ -16,22 +16,21 @@ from __future__ import annotations
 
 import shutil
 import time
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import dataclass
 from pathlib import Path
 
 from .config import ConfigError, Delivery
 from .excel_view import ViewScriptError, check_runnable, is_excel, make_writable, run_script
-from .fileops import (STATS, CopyError, backup_file, copy_verified, dest_parts, dest_path, is_editing, norm_key,
+from .fileops import (CopyError, backup_file, copy_verified, dest_parts, dest_path, is_editing, norm_key,
                       reset_stats, sha256_of, suggest_dest_rel)
 from .manifest import ensure_not_open, read_manifest, save_manifest
 from .redo import apply_redo, restamp_hint, stamp_redo_choice
 from .model import (LEVEL_ERROR, STATUS_HEADERS, STATUS_KEYS, ST_DONE, ST_NA, ST_NG, ST_TODO, TARGET_AUTO,
                     TARGET_CHECK, TARGET_EXCLUDE, TARGET_MANUAL, Issue, Record)
+from .output import MAX_LIST, Output, now_text, print_stats, row_no, timestamp
 from .refresh import refresh
 
 MODES = ("list", "check", "overwrite")
-MAX_LIST = 30
 BACKUP_LABEL = "納品コピー"
 RESTORE_LABEL = "restore"
 BLOCKING_CATEGORIES = ("納品先衝突", "元ファイルなし")
@@ -63,38 +62,10 @@ class Item:
     dest_hash: str = ""       # VBA で整えた納品先のハッシュ（原本と同じ中身なら空）
 
 
-@dataclass
-class Output:
-    """画面に出し、同じ内容をログにも残す。"""
-    lines: list[str] = field(default_factory=list)
-
-    def __call__(self, text: str = "") -> None:
-        print(text)
-        self.lines.append(text)
-
-    def save(self, work_dir: Path, label: str, ts: str) -> Path:
-        path = work_dir / "_log" / f"{label}_{ts}.txt"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("\n".join(self.lines) + "\n", encoding="utf-8")
-        return path
-
-
-def _now() -> str:
-    return datetime.now().strftime("%Y-%m-%d %H:%M")
-
-
-def _stamp() -> str:
-    return datetime.now().strftime("%Y%m%d-%H%M%S")
-
-
 def _require_dest(delivery: Delivery) -> Path:
     if delivery.dest_root is None:
         raise ConfigError(f"delivery.toml の [delivery] に dest_root（納品先のフォルダ）を書いてください: {delivery.path}")
     return delivery.dest_root
-
-
-def _no(rec: Record) -> str:
-    return f"No.{rec.no}" if rec.no is not None else "No.-"
 
 
 # ---------------------------------------------------------------- 分類
@@ -221,10 +192,10 @@ def print_plan(items: list[Item], out: Output) -> None:
     out(f"コピー対象（自動）: {len(copy)} 件")
     out(f"  納品先: {NEW} {counts[NEW]} 件 / {SAME} {counts[SAME]} 件 / {DIFF} {counts[DIFF]} 件")
     for it in [i for i in copy if i.state == DIFF]:
-        out(f"  {_no(it.rec)}  {it.rec.dest_rel}  → {DIFF}（納品先に違う内容の同名ファイルがあります）")
+        out(f"  {row_no(it.rec)}  {it.rec.dest_rel}  → {DIFF}（納品先に違う内容の同名ファイルがあります）")
     news = [i for i in copy if i.state == NEW]
     for it in news[:MAX_LIST]:
-        out(f"  {_no(it.rec)}  {it.rec.dest_rel}  → {NEW}")
+        out(f"  {row_no(it.rec)}  {it.rec.dest_rel}  → {NEW}")
     if len(news) > MAX_LIST:
         out(f"  …ほか {len(news) - MAX_LIST} 件")
 
@@ -234,10 +205,10 @@ def print_plan(items: list[Item], out: Output) -> None:
         out(f"手で配置（手動）: {len(manual)} 件")
         for it in manual:
             if it.dest is None:
-                out(f"  {_no(it.rec)}  {it.rec.filename}  納品先(相対)が空です")
+                out(f"  {row_no(it.rec)}  {it.rec.filename}  納品先(相対)が空です")
                 out(f"         {it.note}")
             else:
-                out(f"  {_no(it.rec)}  {it.rec.filename}  納品先: {it.state}" + (f"（{it.note}）" if it.note else ""))
+                out(f"  {row_no(it.rec)}  {it.rec.filename}  納品先: {it.state}" + (f"（{it.note}）" if it.note else ""))
 
     for cat, title in ((CAT_NO_DEST, "納品先(相対)が空（自動）"), (CAT_BAD_DEST, "納品先(相対)が不正（案件の納品先のフォルダの外を指している）"),
                        (CAT_BLOCKED, "コピーできない")):
@@ -247,7 +218,7 @@ def print_plan(items: list[Item], out: Output) -> None:
         out()
         out(f"{title}: {len(rows)} 件")
         for it in rows:
-            out(f"  {_no(it.rec)}  {it.rec.filename}  {it.note}")
+            out(f"  {row_no(it.rec)}  {it.rec.filename}  {it.note}")
 
     out()
     out("飛ばした行:")
@@ -255,17 +226,12 @@ def print_plan(items: list[Item], out: Output) -> None:
     shown = f"（最初の{MAX_LIST}件を表示）" if len(pending) > MAX_LIST else ""
     out(f"  {CAT_PENDING} {len(pending)} 件{shown}")
     for it in pending[:MAX_LIST]:
-        out(f"    {_no(it.rec)}  {it.rec.filename}  （未: {it.note}）")
+        out(f"    {row_no(it.rec)}  {it.rec.filename}  （未: {it.note}）")
     check = by.get(CAT_CHECK, [])
-    out(f"  {CAT_CHECK} {len(check)} 件" + ("  " + "、".join(f"{_no(i.rec)} {i.rec.filename}" for i in check) if check else ""))
+    out(f"  {CAT_CHECK} {len(check)} 件" + ("  " + "、".join(f"{row_no(i.rec)} {i.rec.filename}" for i in check) if check else ""))
     out(f"  {CAT_EXCLUDE} {len(by.get(CAT_EXCLUDE, []))} 件")
     if by.get(CAT_NOT_NEEDED):
         out(f"  {CAT_NOT_NEEDED} {len(by[CAT_NOT_NEEDED])} 件")
-
-
-def _print_stats(out: Output, started: float) -> None:
-    out(f"処理時間: {time.monotonic() - started:.1f} 秒（ハッシュを計算したファイル: {STATS.files} 件・"
-        f"合計 {STATS.bytes / 1024 / 1024:.1f} MB）")
 
 
 # ---------------------------------------------------------------- deliver
@@ -291,11 +257,11 @@ def _fix_views(script: Path, todo: list[Item], out: Output) -> tuple[str, list[s
         try:
             h = sha256_of(it.dest)
         except OSError as e:
-            warns.append(f"{_no(it.rec)} {it.rec.dest_rel}: VBA のあとの納品先を読めません（{type(e).__name__}）")
+            warns.append(f"{row_no(it.rec)} {it.rec.dest_rel}: VBA のあとの納品先を読めません（{type(e).__name__}）")
             continue
         it.dest_hash = h if h != it.hash else ""
         if not it.dest_hash and not error:
-            warns.append(f"{_no(it.rec)} {it.rec.dest_rel}: VBA のあとも中身が変わっていません（保存されていない可能性）")
+            warns.append(f"{row_no(it.rec)} {it.rec.dest_rel}: VBA のあとも中身が変わっていません（保存されていない可能性）")
     return error, warns
 
 
@@ -308,7 +274,7 @@ def run_deliver(cfg, delivery: Delivery, mode: str) -> int:
     records, confirmed = read_manifest(path)
     for line in apply_redo(path, records, delivery.work_dir, save=mode != "list"):
         out(line)
-    now = _now()
+    now = now_text()
     _, issues = refresh(records, cfg, delivery, [], confirmed, now)
     items = classify_rows(records, cfg, delivery, issues)
 
@@ -327,16 +293,16 @@ def run_deliver(cfg, delivery: Delivery, mode: str) -> int:
 
     if mode == "list":
         out("※ list なので何も変更していません。コピーするときは check か overwrite で実行してください。")
-        _print_stats(out, started)
+        print_stats(out, started)
         return 0
 
-    ts = _stamp()
+    ts = timestamp()
     targets = [i for i in items if i.cat == CAT_COPY]
     diffs = [i for i in targets if i.state == DIFF]
     if mode == "check" and diffs:
         out(f"納品先に内容の違う同名ファイルが {len(diffs)} 件あるため、1件もコピーせずに止めました。")
         out("  内容を確かめてから、overwrite（既存のファイルを退避してから上書き）で実行してください。")
-        _print_stats(out, started)
+        print_stats(out, started)
         out(f"ログ: {out.save(delivery.work_dir, f'deliver-{mode}', ts)}")
         return 1
 
@@ -359,7 +325,7 @@ def run_deliver(cfg, delivery: Delivery, mode: str) -> int:
         rec, dest = it.rec, it.dest
         src = Path(rec.src)
         if it.state == DIFF and is_editing(dest):
-            skipped.append(f"{_no(rec)} {rec.dest_rel}（納品先が Excel で開かれています）")
+            skipped.append(f"{row_no(rec)} {rec.dest_rel}（納品先が Excel で開かれています）")
             continue
         try:
             if it.state == DIFF:
@@ -392,7 +358,7 @@ def run_deliver(cfg, delivery: Delivery, mode: str) -> int:
     for it in targets:
         if it.rec.id in errors:
             it.rec.st_copy = ST_NG
-            failed.append(f"{_no(it.rec)} {it.rec.dest_rel}: {errors[it.rec.id]}")
+            failed.append(f"{row_no(it.rec)} {it.rec.dest_rel}: {errors[it.rec.id]}")
 
     summary, issues = refresh(records, cfg, delivery, [], confirmed, now)
     save_manifest(path, records, issues, summary.rows, confirmed, request=summary.request)
@@ -413,7 +379,7 @@ def run_deliver(cfg, delivery: Delivery, mode: str) -> int:
             out(f"  {f}")
     out(f"管理表を更新しました: {path}")
     out("\n".join(summary.lines))
-    _print_stats(out, started)
+    print_stats(out, started)
     out(f"ログ: {out.save(delivery.work_dir, f'deliver-{mode}', ts)}")
     return 1 if failed else 0
 
@@ -439,7 +405,7 @@ def run_restore(cfg, delivery: Delivery, nos: list[int]) -> int:
     records, confirmed = read_manifest(path)
     by_no = {r.no: r for r in records}
     ensure_not_open(path)
-    ts = _stamp()
+    ts = timestamp()
     keep_root = delivery.work_dir / "_backup" / f"{ts}_{RESTORE_LABEL}"
     out(f"納品コピーのバックアップから戻します: {', '.join(f'No.{n}' for n in nos)}")
 
@@ -483,21 +449,21 @@ def run_restore(cfg, delivery: Delivery, nos: list[int]) -> int:
             rec.st_copy, rec.copy_at, rec.copy_hash, rec.dest_hash = ST_TODO, "", "", ""
             rec.backup = str(kept) if kept else ""
             restored += 1
-            out(f"  {_no(rec)} 戻しました: {rec.dest_rel}")
+            out(f"  {row_no(rec)} 戻しました: {rec.dest_rel}")
         except (OSError, CopyError) as e:
-            failed.append(f"{_no(rec)} {rec.dest_rel}: {type(e).__name__}: {e}")
+            failed.append(f"{row_no(rec)} {rec.dest_rel}: {type(e).__name__}: {e}")
 
     for x in refused:
         out(f"  戻さなかった: {x}")
     for x in failed:
         out(f"  失敗: {x}")
     if todo:
-        summary, issues = refresh(records, cfg, delivery, [], confirmed, _now())
+        summary, issues = refresh(records, cfg, delivery, [], confirmed, now_text())
         save_manifest(path, records, issues, summary.rows, confirmed, request=summary.request)
         out(f"{restored} 件を戻し、納品コピーを「未」にしました。戻す前の納品先のファイル: {keep_root}")
         out(f"管理表を更新しました: {path}")
     else:
         out("戻せる行がないため、何も変更していません。")
-    _print_stats(out, started)
+    print_stats(out, started)
     out(f"ログ: {out.save(delivery.work_dir, 'restore', ts)}")
     return 1 if (refused or failed) else 0

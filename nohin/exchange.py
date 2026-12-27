@@ -28,7 +28,6 @@ from datetime import datetime
 from pathlib import Path
 
 from .config import SLOT_APPROVAL, ConfigError, Delivery
-from .deliver import MAX_LIST, Output, _no, _print_stats
 from .fileops import (CopyError, backup_file, copy_verified, is_editing, missing_folder_note, reset_stats, sha256_of,
                       teams_parts)
 from .manifest import ensure_not_open, read_manifest, save_manifest
@@ -36,6 +35,7 @@ from .redo import apply_redo
 from .teams_check import returned_path
 from .model import (KIND_RV, LEVEL_ERROR, STATUS_HEADERS, ST_DONE, ST_NA, ST_NG, ST_TODO, TARGET_AUTO, TARGET_CHECK,
                     TARGET_EXCLUDE, TARGET_MANUAL, Issue, Record)
+from .output import MAX_LIST, Output, now_text, print_stats, row_no, timestamp
 from .refresh import refresh
 from .review_table import read_review_table
 from .xlsx_pictures import in_range, placed_pictures
@@ -79,14 +79,6 @@ class Item:
     path: Path | None = None   # Teams 側のファイル
     parts: list[str] | None = None  # Teams 側のファイルの teams_root からの部品
     note: str = ""
-
-
-def _now() -> str:
-    return datetime.now().strftime("%Y-%m-%d %H:%M")
-
-
-def _stamp() -> str:
-    return datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
 def _mtime_text(path: Path) -> str:
@@ -201,10 +193,10 @@ def print_send_plan(items: list[Item], out: Output) -> None:
     out(f"送付対象（自動）: {len(send)} 件")
     out(f"  {NEW} {counts[NEW]} 件 / {SAME} {counts[SAME]} 件 / {DIFF} {counts[DIFF]} 件")
     for it in [i for i in send if i.state == DIFF]:
-        out(f"  {_no(it.rec)}  {_rel_of(it)}  → {DIFF}（Teams に違う内容の同名ファイルがあります）")
+        out(f"  {row_no(it.rec)}  {_rel_of(it)}  → {DIFF}（Teams に違う内容の同名ファイルがあります）")
     rest = [i for i in send if i.state != DIFF]
     for it in rest[:MAX_LIST]:
-        out(f"  {_no(it.rec)}  {_rel_of(it)}  → {it.state}")
+        out(f"  {row_no(it.rec)}  {_rel_of(it)}  → {it.state}")
     if len(rest) > MAX_LIST:
         out(f"  …ほか {len(rest) - MAX_LIST} 件")
     no_folder = by.get(CAT_NO_FOLDER, [])
@@ -213,7 +205,7 @@ def print_send_plan(items: list[Item], out: Output) -> None:
         out(f"警告: {CAT_NO_FOLDER}（送り先のフォルダがないため送りません。フォルダは作りません）: {len(no_folder)} 件")
         out("  管理表の「Teams格納先(相対)」を既存のフォルダに合わせるか、Teams にフォルダがあるかを確かめてください。")
         for it in no_folder:
-            out(f"  {_no(it.rec)}  {it.rec.filename}  {it.note}")
+            out(f"  {row_no(it.rec)}  {it.rec.filename}  {it.note}")
     _print_common(by, out, (CAT_MANUAL, CAT_BAD_PATH, CAT_BLOCKED))
     out()
     out("飛ばした行:")
@@ -231,7 +223,7 @@ def _print_common(by: dict[str, list[Item]], out: Output, cats: tuple[str, ...])
         out(f"{cat}: {len(rows)} 件")
         for it in rows:
             where = f"  Teams: {_rel_of(it)}" if it.path is not None and cat == CAT_MANUAL else ""
-            out(f"  {_no(it.rec)}  {it.rec.filename}  {it.note}{where}".rstrip())
+            out(f"  {row_no(it.rec)}  {it.rec.filename}  {it.note}{where}".rstrip())
 
 
 def _print_pending(by: dict[str, list[Item]], out: Output) -> None:
@@ -239,13 +231,13 @@ def _print_pending(by: dict[str, list[Item]], out: Output) -> None:
     shown = f"（最初の{MAX_LIST}件を表示）" if len(pending) > MAX_LIST else ""
     out(f"  {CAT_PENDING} {len(pending)} 件{shown}")
     for it in pending[:MAX_LIST]:
-        out(f"    {_no(it.rec)}  {it.rec.filename}  （未: {it.note}）")
+        out(f"    {row_no(it.rec)}  {it.rec.filename}  （未: {it.note}）")
 
 
 def _print_count(by: dict[str, list[Item]], out: Output, cat: str) -> None:
     rows = by.get(cat, [])
     if cat == CAT_CHECK and rows:
-        out(f"  {cat} {len(rows)} 件  " + "、".join(f"{_no(i.rec)} {i.rec.filename}" for i in rows))
+        out(f"  {cat} {len(rows)} 件  " + "、".join(f"{row_no(i.rec)} {i.rec.filename}" for i in rows))
     elif rows or cat in (CAT_CHECK, CAT_EXCLUDE):
         out(f"  {cat} {len(rows)} 件")
 
@@ -266,7 +258,7 @@ def run_send(cfg, delivery: Delivery, mode: str) -> int:
     records, confirmed = read_manifest(path)
     for line in apply_redo(path, records, delivery.work_dir, save=mode != "list"):
         out(line)
-    now = _now()
+    now = now_text()
     _, issues = refresh(records, cfg, delivery, [], confirmed, now)
     items = classify_send(records, delivery, issues)
 
@@ -279,16 +271,16 @@ def run_send(cfg, delivery: Delivery, mode: str) -> int:
 
     if mode == "list":
         out("※ list なので何も変更していません。送るときは check か overwrite で実行してください。")
-        _print_stats(out, started)
+        print_stats(out, started)
         return 0
 
-    ts = _stamp()
+    ts = timestamp()
     targets = [i for i in items if i.cat == CAT_SEND]
     diffs = [i for i in targets if i.state == DIFF]
     if mode == "check" and diffs:
         out(f"Teams に内容の違う同名ファイルが {len(diffs)} 件あるため、1件も送らずに止めました。")
         out("  内容を確かめてから、overwrite（既存のファイルを退避してから上書き）で実行してください。")
-        _print_stats(out, started)
+        print_stats(out, started)
         out(f"ログ: {out.save(delivery.work_dir, f'send-{mode}', ts)}")
         return 1
 
@@ -310,7 +302,7 @@ def run_send(cfg, delivery: Delivery, mode: str) -> int:
             done[it.state] += 1
         except (OSError, CopyError) as e:
             rec.st_send = ST_NG
-            failed.append(f"{_no(rec)} {_rel_of(it)}: {type(e).__name__}: {e}")
+            failed.append(f"{row_no(rec)} {_rel_of(it)}: {type(e).__name__}: {e}")
 
     summary, issues = refresh(records, cfg, delivery, [], confirmed, now)
     save_manifest(path, records, issues, summary.rows, confirmed, request=summary.request)
@@ -327,7 +319,7 @@ def run_send(cfg, delivery: Delivery, mode: str) -> int:
         out(f"警告: Teams に送り先のフォルダがないため送らなかった行が {no_folder} 件あります（一覧の「{CAT_NO_FOLDER}」）")
     out(f"管理表を更新しました: {path}")
     out("\n".join(summary.lines))
-    _print_stats(out, started)
+    print_stats(out, started)
     out(f"ログ: {out.save(delivery.work_dir, f'send-{mode}', ts)}")
     return 1 if failed else 0
 
@@ -426,7 +418,7 @@ def print_pull_plan(items: list[Item], out: Output) -> None:
     pull = by.get(CAT_PULL, [])
     out(f"取り込み対象（取引先から返ってきたファイル）: {len(pull)} 件")
     for it in pull[:MAX_LIST]:
-        out(f"  {_no(it.rec)}  {it.rec.filename}  ← {it.path}" + (f"  （{it.note}）" if it.note else ""))
+        out(f"  {row_no(it.rec)}  {it.rec.filename}  ← {it.path}" + (f"  （{it.note}）" if it.note else ""))
     if len(pull) > MAX_LIST:
         out(f"  …ほか {len(pull) - MAX_LIST} 件")
     _print_common(by, out, (CAT_UNSTAMPED, CAT_SYNCING, CAT_MANUAL, CAT_BAD_PATH, CAT_BLOCKED))
@@ -435,7 +427,7 @@ def print_pull_plan(items: list[Item], out: Output) -> None:
         out()
         out(f"{CAT_WAITING}: {len(waiting)} 件")
         for it in waiting[:MAX_LIST]:
-            out(f"  {_no(it.rec)}  {it.rec.filename}" + (f"  （{it.note}）" if it.note else ""))
+            out(f"  {row_no(it.rec)}  {it.rec.filename}" + (f"  （{it.note}）" if it.note else ""))
         if len(waiting) > MAX_LIST:
             out(f"  …ほか {len(waiting) - MAX_LIST} 件")
     out()
@@ -499,7 +491,7 @@ def run_pull(cfg, delivery: Delivery, mode: str, allow_changed_src: bool = False
     records, confirmed = read_manifest(path)
     for line in apply_redo(path, records, delivery.work_dir, save=mode != "list"):
         out(line)
-    now = _now()
+    now = now_text()
     _, issues = refresh(records, cfg, delivery, [], confirmed, now)
     items = classify_pull(records, cfg, delivery, issues, allow_changed_src=allow_changed_src,
                           allow_unstamped=allow_unstamped)
@@ -514,10 +506,10 @@ def run_pull(cfg, delivery: Delivery, mode: str, allow_changed_src: bool = False
 
     if mode == "list":
         out("※ list なので何も変更していません。取り込むときは overwrite で実行してください。")
-        _print_stats(out, started)
+        print_stats(out, started)
         return 0
 
-    ts = _stamp()
+    ts = timestamp()
     targets = [i for i in items if i.cat == CAT_PULL]
     ensure_not_open(path)
     backup_root = delivery.work_dir / "_backup" / f"{ts}_{PULL_LABEL}"
@@ -534,7 +526,7 @@ def run_pull(cfg, delivery: Delivery, mode: str, allow_changed_src: bool = False
             copy_verified(it.path, src)
         except (OSError, CopyError) as e:
             rec.st_partner = ST_NG
-            failed.append(f"{_no(rec)} {rec.filename}: {type(e).__name__}: {e}")
+            failed.append(f"{row_no(rec)} {rec.filename}: {type(e).__name__}: {e}")
             continue
         rec.pull_at = now
         # 取り込んだ版を、次に「送付後に元ファイルが変わっている」を見るときの基準にする
@@ -542,7 +534,7 @@ def run_pull(cfg, delivery: Delivery, mode: str, allow_changed_src: bool = False
         rec.send_size, rec.send_mtime = str(src.stat().st_size), _mtime_text(src)
         rec.st_partner, why = partner_stamp_state(rec, cfg)
         if why:
-            unconfirmed.append(f"{_no(rec)} {rec.filename}: {why}")
+            unconfirmed.append(f"{row_no(rec)} {rec.filename}: {why}")
         pulled.append(it)
 
     summary, issues = refresh(records, cfg, delivery, [], confirmed, now)
@@ -555,7 +547,7 @@ def run_pull(cfg, delivery: Delivery, mode: str, allow_changed_src: bool = False
     if changed:
         out(f"送付後に原本が変わっていたが取り込んだ行: {len(changed)} 件（原本で直した分は上の退避先に残っています）")
         for it in changed:
-            out(f"  {_no(it.rec)} {it.rec.filename}")
+            out(f"  {row_no(it.rec)} {it.rec.filename}")
     if unconfirmed:
         out(f"取り込んだが、取引先捺印を未のままにした行: {len(unconfirmed)} 件")
         for u in unconfirmed:
@@ -566,6 +558,6 @@ def run_pull(cfg, delivery: Delivery, mode: str, allow_changed_src: bool = False
             out(f"  {f}")
     out(f"管理表を更新しました: {path}")
     out("\n".join(summary.lines))
-    _print_stats(out, started)
+    print_stats(out, started)
     out(f"ログ: {out.save(delivery.work_dir, f'pull-{mode}', ts)}")
     return 1 if failed else 0

@@ -27,17 +27,17 @@ from __future__ import annotations
 import shutil
 import time
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 
 from .config import FORM_HISTORY, FORM_REPORT, SLOT_APPROVAL, SLOT_CHANGE, SLOT_CONFIRM, Delivery
 from .doc_forms import ROLE_APPROVE, ROLE_CREATE, SIDE_REPORT, SIDE_SPEC, Frame, read_cover, read_history
-from .deliver import MAX_LIST, Output, _no, _print_stats
 from .fileops import CopyError, backup_file, copy_verified, is_editing, norm_key, reset_stats
 from .manifest import ensure_not_open, read_manifest, save_manifest
 from .redo import apply_redo
 from .model import (KIND_DOC, KIND_RV, LEVEL_ERROR, ST_DONE, ST_NA, ST_NG, TARGET_AUTO, TARGET_CHECK,
                     TARGET_EXCLUDE, TARGET_MANUAL, Record)
+from .output import MAX_LIST, Output, now_text, print_stats, row_no, timestamp
 from .refresh import refresh
 from .review_table import READABLE_EXTS, CellRange, ReviewTableResult, range_label, read_review_table
 from .xlsx_pictures import Picture, add_pictures, in_range, placed_pictures, read_pictures
@@ -95,14 +95,6 @@ class Plan:
     def complete_after(self) -> bool:
         """押す画像を貼り終えたら、押す欄がすべて埋まるか。"""
         return not self.waiting and not self.manual
-
-
-def _now() -> str:
-    return datetime.now().strftime("%Y-%m-%d %H:%M")
-
-
-def _stamp_ts() -> str:
-    return datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
 # ---------------------------------------------------------------- 分類
@@ -406,7 +398,7 @@ def print_plan(plans: list[Plan], out: Output, docs_by_hand: int = 0) -> None:
         counts = {role: sum(1 for s in p.stamps if s.role == role) for role in (SLOT_CHANGE, SLOT_CONFIRM, SLOT_APPROVAL)}
         detail = "・".join(f"{k} {v}" for k, v in counts.items() if v)
         after = "押したあと自社捺印を済にする" if p.complete_after else "押したあとも残りの欄がある"
-        out(f"  {_no(p.rec)}  {p.rec.filename}  {detail}（{after}）")
+        out(f"  {row_no(p.rec)}  {p.rec.filename}  {detail}（{after}）")
         for s in p.stamps:
             out(f"      {s.where} {s.role}: 枠 {range_label(s.range)}  {s.date.isoformat()}  {s.name}")
         _print_rest(p, out)
@@ -417,7 +409,7 @@ def print_plan(plans: list[Plan], out: Output, docs_by_hand: int = 0) -> None:
         out(f"押すドキュメント: {len(docs)} 件（印影 {sum(len(p.stamps) for p in docs)} 個）")
         for p in docs:
             after = "押したあと自社捺印を済にする" if p.complete_after else "押したあとも残りの欄がある"
-            out(f"  {_no(p.rec)}  {p.rec.filename}  {p.form}（{after}）")
+            out(f"  {row_no(p.rec)}  {p.rec.filename}  {p.form}（{after}）")
             for box in p.clear:
                 out(f"      斜線を消す: 枠 {range_label(box)}")
             for s in p.stamps:
@@ -432,14 +424,14 @@ def print_plan(plans: list[Plan], out: Output, docs_by_hand: int = 0) -> None:
         out()
         out(f"{CAT_READY}（押す欄がすべて押してある）: {len(ready)} 件")
         for p in ready:
-            out(f"  {_no(p.rec)}  {p.rec.filename}")
+            out(f"  {row_no(p.rec)}  {p.rec.filename}")
 
     wait = by.get(CAT_WAIT, [])
     if wait:
         out()
         out(f"{CAT_WAIT}（まだ押せない欄・手で押す欄だけ）: {len(wait)} 件")
         for p in wait:
-            out(f"  {_no(p.rec)}  {p.rec.filename}")
+            out(f"  {row_no(p.rec)}  {p.rec.filename}")
             _print_rest(p, out)
 
     blocked = by.get(CAT_BLOCKED, [])
@@ -447,16 +439,16 @@ def print_plan(plans: list[Plan], out: Output, docs_by_hand: int = 0) -> None:
         out()
         out(f"{CAT_BLOCKED}: {len(blocked)} 件")
         for p in blocked:
-            out(f"  {_no(p.rec)}  {p.rec.filename}  {p.note}")
+            out(f"  {row_no(p.rec)}  {p.rec.filename}  {p.note}")
 
     out()
     out("飛ばした行:")
     for cat in (CAT_DONE, CAT_COPIED, CAT_MANUAL, CAT_CHECK, CAT_EXCLUDE):
         rows = by.get(cat, [])
         if cat == CAT_COPIED and rows:
-            out(f"  {cat} {len(rows)} 件（{rows[0].note}）  " + "、".join(f"{_no(p.rec)} {p.rec.filename}" for p in rows))
+            out(f"  {cat} {len(rows)} 件（{rows[0].note}）  " + "、".join(f"{row_no(p.rec)} {p.rec.filename}" for p in rows))
         elif cat in (CAT_MANUAL, CAT_CHECK) and rows:
-            out(f"  {cat} {len(rows)} 件  " + "、".join(f"{_no(p.rec)} {p.rec.filename}" for p in rows))
+            out(f"  {cat} {len(rows)} 件  " + "、".join(f"{row_no(p.rec)} {p.rec.filename}" for p in rows))
         else:
             out(f"  {cat} {len(rows)} 件")
     if docs_by_hand:
@@ -575,7 +567,7 @@ def run_stamp(cfg, delivery: Delivery, mode: str) -> int:
     records, confirmed = read_manifest(path)
     for line in apply_redo(path, records, delivery.work_dir, save=mode != "list"):
         out(line)
-    now = _now()
+    now = now_text()
     _, issues = refresh(records, cfg, delivery, [], confirmed, now)
     blocked = {rid for i in issues if i.level == LEVEL_ERROR and i.category == "元ファイルなし" for rid in i.row_ids}
     plans = plan_rows(records, cfg, delivery)
@@ -592,14 +584,14 @@ def run_stamp(cfg, delivery: Delivery, mode: str) -> int:
 
     if mode == "list":
         out("※ list なので何も変更していません。押すときは overwrite で実行してください。")
-        _print_stats(out, started)
+        print_stats(out, started)
         return 0
 
-    ts = _stamp_ts()
+    ts = timestamp()
     targets = [p for p in plans if p.cat in (CAT_STAMP, CAT_READY)]
     if not targets:
         out("押すファイル・済にできるファイルがないため、何も変更していません。")
-        _print_stats(out, started)
+        print_stats(out, started)
         out(f"ログ: {out.save(delivery.work_dir, f'stamp-{mode}', ts)}")
         return 0
 
@@ -624,7 +616,7 @@ def run_stamp(cfg, delivery: Delivery, mode: str) -> int:
             why = _stamp_file(p, src, images, backup_root, cfg)
             if why:
                 rec.st_self = ST_NG
-                failed.append(f"{_no(rec)} {rec.filename}: {why}")
+                failed.append(f"{row_no(rec)} {rec.filename}: {why}")
                 continue
             stamped += 1
             pictures += len(p.stamps)
@@ -633,7 +625,7 @@ def run_stamp(cfg, delivery: Delivery, mode: str) -> int:
             _mark_done(p, now)
             done += 1
         else:
-            left.append(f"{_no(rec)} {rec.filename}: 残り {len(p.waiting) + len(p.manual)} 欄")
+            left.append(f"{row_no(rec)} {rec.filename}: 残り {len(p.waiting) + len(p.manual)} 欄")
 
     summary, issues = refresh(records, cfg, delivery, [], confirmed, now)
     save_manifest(path, records, issues, summary.rows, confirmed, request=summary.request)
@@ -652,6 +644,6 @@ def run_stamp(cfg, delivery: Delivery, mode: str) -> int:
             out(f"  {f}")
     out(f"管理表を更新しました: {path}")
     out("\n".join(summary.lines))
-    _print_stats(out, started)
+    print_stats(out, started)
     out(f"ログ: {out.save(delivery.work_dir, f'stamp-{mode}', ts)}")
     return 1 if failed else 0

@@ -21,6 +21,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 
 from .model import (ATTR_TO_HEADER, COLUMNS, HEADER_TO_ATTR, LEVEL_ERROR, LEVEL_WARN, PLANNED_PREFIX, REDO_CHOICES,
                     STATUS_KEYS, STATUSES, TARGETS, Issue, Record)
+from .output import timestamp
 
 SHEET_MAIN = "管理表"
 SHEET_SUMMARY = "サマリー"
@@ -70,7 +71,7 @@ def ensure_not_open(path: Path) -> None:
 def backup_manifest(path: Path, work_dir: Path, label: str) -> Path | None:
     if not path.exists():
         return None
-    ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+    ts = timestamp()
     dest = work_dir / "_backup" / f"{ts}_{label}" / path.name
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(path, dest)

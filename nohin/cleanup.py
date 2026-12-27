@@ -19,12 +19,13 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .config import Delivery
-from .deliver import BACKUP_LABEL, RESTORE_LABEL, Output, _no, _now, _print_stats, _stamp
+from .deliver import BACKUP_LABEL, RESTORE_LABEL
 from .excel_view import make_writable
 from .exchange import PULL_LABEL, SEND_LABEL
 from .fileops import reset_stats
 from .manifest import ManifestError, ensure_not_open, read_manifest, save_manifest
 from .model import Record
+from .output import Output, now_text, print_stats, row_no, timestamp
 from .redo import REDO_LABEL
 from .refresh import refresh
 from .stamp import STAMP_LABEL
@@ -135,17 +136,17 @@ def run_cleanup(cfg, delivery: Delivery, mode: str) -> int:
         return 1
     redo = [r for r in records if r.redo.strip()]
     if redo:
-        out(f"「やり直し」が残っている行が {len(redo)} 件あるため、1件も消しません: {'、'.join(_no(r) for r in redo)}")
+        out(f"「やり直し」が残っている行が {len(redo)} 件あるため、1件も消しません: {'、'.join(row_no(r) for r in redo)}")
         out("  納品のやり直しが終わってから実行してください。")
         return 1
 
     cfg = replace(cfg, verify_hash_on_report=True)  # 元に戻せないので、設定によらず中身まで確かめる
-    summary, _ = refresh(records, cfg, delivery, [], confirmed, _now())
+    summary, _ = refresh(records, cfg, delivery, [], confirmed, now_text())
     out("\n".join(summary.lines))
     out()
     if not summary.complete:
         out("判定が「未完了」のため、1件も消しません。上の理由を片づけてから実行してください。")
-        _print_stats(out, started)
+        print_stats(out, started)
         return 1
 
     found = find_backups(root, path.name)
@@ -156,7 +157,7 @@ def run_cleanup(cfg, delivery: Delivery, mode: str) -> int:
         out()
     if not found.targets:
         out("消すバックアップはありません。")
-        _print_stats(out, started)
+        print_stats(out, started)
         return 0
     out(f"消すバックアップ: {_total(found.targets)}")
     for f in found.targets:
@@ -165,7 +166,7 @@ def run_cleanup(cfg, delivery: Delivery, mode: str) -> int:
     if mode == "list":
         out("※ 消すと元に戻せません（ごみ箱にも入りません）。restore も、捺印前・取り込み前の原本に戻すこともできなくなります。")
         out("※ list なので何も変更していません。消すときは cleanup-delete で実行してください。")
-        _print_stats(out, started)
+        print_stats(out, started)
         return 0
 
     deleted: list[Folder] = []
@@ -189,12 +190,12 @@ def run_cleanup(cfg, delivery: Delivery, mode: str) -> int:
     _clear_lost(records, root)
     unsaved = False
     try:
-        summary, issues = refresh(records, cfg, delivery, [], confirmed, _now())
+        summary, issues = refresh(records, cfg, delivery, [], confirmed, now_text())
         save_manifest(path, records, issues, summary.rows, confirmed, request=summary.request)
         out(f"管理表を更新しました: {path}")
     except (ManifestError, OSError) as e:
         unsaved = True
         out(f"管理表を更新できませんでした。管理表を閉じて report を実行してください: {e}")
-    _print_stats(out, started)
-    out(f"ログ: {out.save(delivery.work_dir, 'cleanup-delete', _stamp())}")
+    print_stats(out, started)
+    out(f"ログ: {out.save(delivery.work_dir, 'cleanup-delete', timestamp())}")
     return 1 if failed or unsaved else 0
