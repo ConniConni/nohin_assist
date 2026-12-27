@@ -212,7 +212,7 @@ def make_standard(out: Path, *, missing: bool = False) -> Path:
     """実際に近い納品（3案件・アイテム混在・工程は案件ごと・レビュー複数回）を out に作り直す。
 
     実際の構成に合わせて、納品先は <発注>\\<工程>（アイテムをまとめる）、顧客の Teams は <四半期>\\<案件>\\<アイテム> にする
-    （README「納品先・Teams のフォルダの書き方」の例）。
+    （docs/使い方.md「納品先・Teams のフォルダの書き方」の例）。
     missing: 「よくある不足」（MISSING のファイル）を置かない。
     """
     if out.exists():
