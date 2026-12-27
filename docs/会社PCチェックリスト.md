@@ -26,25 +26,17 @@ v0.10.0 には Step 1〜4 がすべて入っている（Step 1 の修正 v0.1.2�
 - [ ] `py --version` → `Python 3.11.x` 以上
 - [ ] `py -m pip install -r requirements.txt` → `Successfully installed …`（または `Requirement already satisfied`）。**Pillow** が入る
   - 【記録】 Pillow を入れられたか（社内の制限で入らなかった場合はその旨）: ______
-- [ ] `py -m unittest discover -s tests -t .` → `Ran 293 tests` と `OK`（10分ほどかかる）。`OK (skipped=1)` でも、飛ばしたのが `test_linked_backup_root_refuses` なら問題ない（リンクを作る権限がないため）
+- [ ] `py -m unittest discover -s tests -t .` → `Ran 293 tests` と `OK`（10分ほどかかる）。`OK (skipped=1)` でも、飛ばしたのが `test_linked_backup_root_refuses` なら問題ない（リンクを作る権限がないため）。Pillow が入っていないと、画像を使うテストも飛ばして `skipped=66`（リンクの分も飛ばすと 67）になる
   - 【記録】 かかった時間: ______
 
 ### 0-2. 前の版の設定を引き継ぐ場合
 
-v0.3.0 までの `config.toml` がある場合だけ（`[review_table]` に `action_labels` などの古い項目があるもの）:
+直し方は[版の入れ替え](版の入れ替え.md)にある。ここでは、直したあとの結果だけを確かめる。
 
-- [ ] `config.toml` の `[review_table]` の節（`[review_table]` の行から次の見出しの前まで）を消す（書かなければ今の様式の既定値で読む）
-      → 消す前は `config.toml に使えない項目があります` と出て止まる。消すと止まらない
-- [ ] `config.toml` の `[review_record]` に `self_stamp_sides = ["社内"]` を足す
-- [ ] `config.toml` の `[stamp]` に `department = "<所属>"` を足し、`handler` に自分の名前を書く
-
-どの版の設定でも行う。`config.toml`・`delivery.toml` に使えない項目（書き間違い・前の版の項目）があると止まる。
-
-- [ ] `config.toml` の `[review_record]` の `self_stamp = true` の行を消し（`self_stamp_sides = ["社内"]` は残す）、`[checklist]` の `self_stamp = false` を `self_stamp_sides = []` に書き換える（`[[documents]]` の `self_stamp` はそのまま）
-- [ ] ドキュメントにも stamp で押す場合: `config.toml` の `[[documents]]` のうち、機能設計書に `stamp_form = "更新履歴"`、単体・結合の試験仕様書に `stamp_form = "仕様書"`、試験成績書に `stamp_form = "成績書"` と `spec_name = "<対の仕様書の name>"` を足す（`config.example.toml` から写せる。調査検討書と試験結果報告書には書かない）
-- [ ] `config.toml` の `[doc_stamp]` に `history_docs`・`spec_docs`・`report_docs`・`approve_docs` があれば、その行を消す。`approve_docs` に書いてある文書が `partner_stamp = false`、書いていない試験の仕様書・成績書が `partner_stamp = true` になっているかを確かめてから消す（表紙の「承認」を自社が押すかは、これからは `partner_stamp` で決まる）
-- [ ] `bin\check-names.bat` → `使えない項目があります` と出たら、書き間違いは名前を直し、前の版の項目（`own_teams_root`・`own_teams_dir`・`company_name`・`default_stamper` など）は行を消す（`default_stamper` は `handler` に書き換える）。出なくなるまで繰り返す
-- 【記録】 止まった項目: ______
+- [ ] [版の入れ替え](版の入れ替え.md#進め方)の「進め方」に沿って、今使っている版から始まる節と、それより上の節をすべて見て、`config.toml`・`delivery.toml` を直す
+  - 【記録】 前の版: ______
+- [ ] `bin\check-names.bat` → 止まらずに一覧が出る。`使えない項目があります` と出たら、[v0.9.3 → v0.10.0](版の入れ替え.md#前の版から入れ替えたときv093--v0100)の表のとおりに直し、出なくなるまで繰り返す
+  - 【記録】 止まった項目: ______
 
 v0.9.3 の管理表がある場合は、作り直さずに続きから使えることも確かめる:
 
@@ -66,19 +58,21 @@ v0.9.3 の管理表がある場合は、作り直さずに続きから使える�
 
 ## 1. ダミーデータで動作確認（実データには触れない）
 
-- [ ] `py -m tests.dummy demo` → `ダミーを作成しました`
-- [ ] `bin\collect.bat demo\delivery.toml` → `全 67 行（対象 64 / 要確認 2 / 除外 1）`、`エラー 2 件 / 警告 9 件 / 情報 4 件`
+初めて使うときも、入れ替えたときも、ここで確かめる。`demo\` の中だけで動く。
+
+- [ ] `py -m tests.dummy demo` → `ダミーを作成しました`。`demo\src\` に案件A〜C、`demo\dest\` に納品先（前回の作業が一部残っている状態）ができる
+- [ ] `bin\collect.bat demo\delivery.toml` → `全 67 行（対象 64 / 要確認 2 / 除外 1）`、`エラー 2 件 / 警告 9 件 / 情報 4 件`、`判定: 未完了`
 - [ ] `bin\collect-new.bat demo\delivery.toml` → `n` → `Cancelled. Nothing was changed.` と出て、管理表の更新日時が変わらない
 - [ ] もう一度 `bin\collect-new.bat demo\delivery.toml` → `y` → `管理表を作り直します。以前の管理表: …` と出て、件数は `collect.bat` のときと同じ。前の管理表が `demo\work\_backup\<日時>_collect-new\` にある
-- [ ] `py -m tests.verify_demo` → `照合結果: 49/49 件 一致`
-- [ ] `bin\deliver.bat demo\delivery.toml` → `コピー対象（自動）: 25 件`、`新規 23 件 / 同じ内容 1 件 / 内容が違う 1 件`
-- [ ] `bin\deliver-check.bat demo\delivery.toml` → `1件もコピーせずに止めました`
-- [ ] `bin\deliver-overwrite.bat demo\delivery.toml` → `y` → `コピーしました: 新規 23 件、上書き（退避してから）1 件。同じ内容で済にしたもの 1 件`
+- [ ] `py -m tests.verify_demo` → `照合結果: 49/49 件 一致`（[正誤表](デモ正誤表.md)との突き合わせ。`×` があれば、期待と実際の出力が並んで出る）
+- [ ] `bin\deliver.bat demo\delivery.toml` → `コピー対象（自動）: 25 件`、`新規 23 件 / 同じ内容 1 件 / 内容が違う 1 件`、最後に `list なので何も変更していません`
+- [ ] `bin\deliver-check.bat demo\delivery.toml` → `1件もコピーせずに止めました`。`demo\dest\` は変わらない
+- [ ] `bin\deliver-overwrite.bat demo\delivery.toml` → `y` → `コピーしました: 新規 23 件、上書き（退避してから）1 件。同じ内容で済にしたもの 1 件`。退避先 `demo\work\_backup\<日時>_納品コピー` が出る
 - [ ] `py -m tests.verify_demo --stage deliver` → `照合結果: 24/24 件 一致`
 - [ ] `bin\send.bat demo\delivery.toml` → `送付対象（自動）: 0 件`、`前の工程が未 18 件`
-- [ ] `demo\work\納品管理表_デモ納品.xlsx` を Excel で開く → 「サマリー」「管理表」「警告」「捺印依頼」の4シート。プルダウンが選べ、「済」は緑、「要確認」は黄色、「手動」は水色（前の版で作った管理表も、collect・report のあとに水色になる）
+- [ ] `demo\work\納品管理表_デモ納品.xlsx` を Excel で開く → 「サマリー」「管理表」「警告」「捺印依頼」の4シート。プルダウンが選べ、「済」は緑、「要確認」は黄色、「手動」は水色（前の版で作った管理表も、collect・report のあとに水色になる）。レビュー記録表の行に「記録表の状況」「指摘の進捗」「承認印の日付」が入っている
 - [ ] `demo\src\案件A\040.設計\成果物\内部Rv\` のレビュー記録表を `bin\inspect.bat` にドラッグ＆ドロップ
-      → `シート「レビュー記録」の 21 行目が見出し`、`承認欄: ラベル BY2:CB3 → 承認印の枠 BY4:CB6`、`承認欄の日付（最も遅い完了日）: 2026-11-20`
+      → `シート「レビュー記録」の 21 行目が見出し`、`承認欄: ラベル BY2:CB3 → 承認印の枠 BY4:CB6`、`承認欄の日付（最も遅い完了日）: 2026-11-20` と、指摘の行ごとの変更承認・確認者の判定（指摘なしの記録表は `実施日: ラベル …` の行と `承認欄の日付（実施日）`）
 
 ---
 
