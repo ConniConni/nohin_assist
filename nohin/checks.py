@@ -16,13 +16,13 @@ MAX_PATH = 260
 _LOC_LABEL = {"doc": "工程フォルダ直下", "review": "成果物/内部Rv・外部Rv"}
 
 
-def check_all(records: list[Record], cfg: Config, delivery: Delivery, *, check_files: bool = True) -> list[Issue]:
+def check_all(records: list[Record], cfg: Config, delivery: Delivery) -> list[Issue]:
     """records は enrich 済みであること。"""
     issues: list[Issue] = []
     # 未着の行（まだファイルがない）は、ファイルを見るチェックをしない。あるはずのものの数え方では「ある」とみなす
     active = [r for r in records if r.target != TARGET_EXCLUDE]
     files = [r for r in active if not r.planned]
-    issues += _check_each(files, cfg, check_files)
+    issues += _check_each(files)
     for r in records:
         if r.planned:
             continue
@@ -39,7 +39,7 @@ def check_all(records: list[Record], cfg: Config, delivery: Delivery, *, check_f
     return issues
 
 
-def _check_each(records: list[Record], cfg: Config, check_files: bool) -> list[Issue]:
+def _check_each(records: list[Record]) -> list[Issue]:
     out = []
     for r in records:
         info: NameInfo = r.extra["name"]
@@ -74,7 +74,7 @@ def _check_each(records: list[Record], cfg: Config, check_files: bool) -> list[I
                              f"直す前の名前の行は管理表から消してください: {r.filename}", ids))
         if r.extra.get("fullwidth"):
             out.append(Issue(LEVEL_INFO, r.project, "全角括弧", f"全角の括弧を含みます: {r.filename}", ids))
-        if check_files and r.src:
+        if r.src:
             if not Path(r.src).exists():
                 out.append(Issue(LEVEL_ERROR, r.project, "元ファイルなし",
                                  f"元ファイルが見つかりません（移動・削除された可能性）: {r.src}", ids))
