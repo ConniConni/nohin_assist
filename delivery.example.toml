@@ -8,7 +8,7 @@
 #
 # ■ 使い方
 #   1. このファイル（または前回の delivery.toml）をコピーして、delivery.toml という名前で
-#      ツールのフォルダに置く。別の名前（delivery_202612.toml など）にしたときは、
+#      ツールのフォルダ（bin や README.md がある場所）に置く。別の名前（delivery_202612.toml など）にしたときは、
 #      そのファイルを bat にドラッグ＆ドロップして使う。
 #   2. 「1. 納品」の name と work_dir、「2. 案件」の name と root を書く。最初はこれだけで collect・report が動く。
 #   3. 納品コピーや Teams の受け渡しを使うときだけ、「1. 納品」の dest_root・teams_root などの # を外して書く。
