@@ -1,7 +1,7 @@
 """③ Teams 経由の受け渡し: 取引先送付（send）と、取引先から返ってきたファイルの引き戻し（pull）。
 
 Teams は OneDrive で同期したローカルフォルダとして扱う（delivery.toml の teams_root）。
-取引先の返し方・同期の待ち時間は config.toml の [exchange] で変えられる（会社 PC で確かめるまでの仮置き）。
+取引先の返し方・同期の待ち時間は config.toml の [exchange] で変えられる。
 
 send（作業元 → Teams）
 - list: 一覧を出すだけ。作業元・Teams・管理表のどれも変更しない（ログも書かない）。
