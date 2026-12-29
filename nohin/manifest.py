@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
+from openpyxl.comments import Comment
 from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.styles.cell_style import StyleArray
@@ -20,8 +21,8 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
 from .fileops import is_editing
-from .model import (ATTR_TO_HEADER, COLUMNS, HEADER_TO_ATTR, LEVEL_ERROR, LEVEL_WARN, PLANNED_PREFIX, REDO_CHOICES,
-                    STATUS_KEYS, STATUSES, TARGETS, Issue, Record)
+from .model import (ATTR_TO_HEADER, COLUMNS, HEADER_HELP, HEADER_TO_ATTR, ISSUES_HELP, LEVEL_ERROR, LEVEL_WARN,
+                    PLANNED_PREFIX, REDO_CHOICES, REQUEST_HELP, STATUS_KEYS, STATUSES, TARGETS, VERDICT_HELP, Issue, Record)
 from .output import timestamp
 
 SHEET_MAIN = "管理表"
@@ -29,6 +30,7 @@ SHEET_SUMMARY = "サマリー"
 SHEET_ISSUES = "警告"
 SHEET_REQUEST = "捺印依頼"
 VALIDATION_ROWS = 5000
+HELP_AUTHOR = "納品サポートツール"  # 見出しの説明（コメント）の作成者。人が付けたコメントと見分ける
 # この列のどれかに書いてあれば、ID が空でも手で足した行として読む
 HAND_HEADERS = ("案件", "工程", "種別", "文書名", "社内外", "回数", "ファイル名")
 REQUIRED_HEADERS = ("ID", "ファイル名", "対象") + tuple(ATTR_TO_HEADER[k] for k in STATUS_KEYS)
@@ -244,6 +246,7 @@ def save_manifest(path: Path, records: list[Record], issues: list[Issue], summar
             hm[header] = col
             if attr == "redo":
                 _add_redo_validation(ws, col)
+    _set_header_help(ws, hm)
 
     id_col = hm["ID"]
     row_of = {}
@@ -322,6 +325,24 @@ def _reorder_rows(ws, records: list[Record], row_of: dict[str, int], used: int) 
         rec.sheet_row = i
 
 
+def _add_help(cell, text: str) -> None:
+    """セルに、マウスを乗せると出る説明（コメント）を付ける。"""
+    lines = sum(1 + len(line) // 25 for line in text.split("\n"))  # 幅 360 で1行に25文字ほど入る
+    cell.comment = Comment(text, HELP_AUTHOR, width=360, height=20 * lines + 16)
+
+
+def _set_header_help(ws, hm: dict[str, int]) -> None:
+    """見出しに説明のコメントを付ける（前の版で作った管理表にも足す）。人が付けたコメントは残す。
+
+    コメントの枠の大きさは読み込むと既定に戻るので、保存のたびに付け直す。
+    """
+    for attr, text in HEADER_HELP.items():
+        cell = ws.cell(1, hm[ATTR_TO_HEADER[attr]])
+        if cell.comment and cell.comment.author != HELP_AUTHOR:
+            continue
+        _add_help(cell, text)
+
+
 def _add_redo_validation(ws, col: int) -> None:
     """「やり直し」列の入力規則（選んだ段階から後ろのステータスを未に戻す。nohin/redo.py）。"""
     dv = DataValidation(type="list", formula1='"' + ",".join(REDO_CHOICES) + '"', allow_blank=True)
@@ -366,6 +387,8 @@ def _write_issues(wb, records: list[Record], issues: list[Issue], confirmed: dic
     for i, (h, w) in enumerate(headers, start=1):
         c = ws.cell(1, i, h)
         c.fill, c.font = FILL_HEADER, FONT_BOLD
+        if h in ISSUES_HELP:
+            _add_help(c, ISSUES_HELP[h])
         ws.column_dimensions[get_column_letter(i)].width = w
     for r, iss in enumerate(issues, start=2):
         nos = ", ".join(str(no_of[x]) for x in iss.row_ids if x in no_of)
@@ -394,6 +417,8 @@ def _write_request(wb, request) -> None:
         if h:
             c = ws.cell(1, i, h)
             c.fill, c.font = FILL_HEADER, FONT_BOLD
+            if h in REQUEST_HELP:
+                _add_help(c, REQUEST_HELP[h])
         ws.column_dimensions[get_column_letter(i)].width = w
     ws.freeze_panes = "A2"
     r = 2
@@ -433,3 +458,4 @@ def _write_summary(wb, rows: list[list]) -> None:
                 cell.font = FONT_BOLD
         if row and row[0] == "判定":
             ws.cell(r, 2).fill = FILL_DONE if row[1] == "完了" else FILL_CHECK
+            _add_help(ws.cell(r, 1), VERDICT_HELP)

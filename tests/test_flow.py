@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from openpyxl import load_workbook
+from openpyxl.comments import Comment
 from openpyxl.formatting.formatting import ConditionalFormattingList
 from openpyxl.styles import PatternFill
 
@@ -15,7 +16,8 @@ from nohin import progress
 from nohin.cli import main
 from nohin.config import ConfigError, load_config, load_delivery
 from nohin.manifest import ManifestError, ensure_not_open, read_manifest
-from nohin.model import TARGET_CHECK, TARGET_EXCLUDE
+from nohin.model import (ATTR_TO_HEADER, HEADER_HELP, ISSUES_HELP, REQUEST_HELP, TARGET_CHECK, TARGET_EXCLUDE,
+                         VERDICT_HELP)
 from nohin.scan import scan_project
 from tests.dummy import make_clean_project, make_demo, touch, write_review_record
 
@@ -313,6 +315,45 @@ class FlowTest(unittest.TestCase):
         hit = [str(cf.sqref) for cf in ws.conditional_formatting for r in cf.rules if r.formula == ['"手動"']]
         self.assertEqual(len(hit), 1)
         self.assertTrue(hit[0].startswith(f"{col}2:"))
+
+    def header_comments(self):
+        ws = load_workbook(self.mpath)["管理表"]
+        return {c.value: c.comment.text for c in ws[1] if c.comment}
+
+    def test_header_help(self):
+        self.collect()
+        want = {ATTR_TO_HEADER[a]: text for a, text in HEADER_HELP.items()}
+        self.assertEqual(self.header_comments(), want)
+        self.assertIn("取引先に展開したか", want["指摘展開"])
+        self.collect()  # 保存し直しても同じ
+        self.assertEqual(self.header_comments(), want)
+
+    def test_help_on_other_sheets(self):
+        self.collect()
+        self.collect()  # 作り直すシートなので、保存し直しても1つずつ
+        wb = load_workbook(self.mpath)
+        got = {n: {c.value: c.comment.text for row in wb[n] for c in row if c.comment}
+               for n in ("サマリー", "警告", "捺印依頼")}
+        self.assertEqual(got, {"サマリー": {"判定": VERDICT_HELP}, "警告": ISSUES_HELP, "捺印依頼": REQUEST_HELP})
+
+    def test_header_help_is_added_to_old_manifest_and_keeps_human_comment(self):
+        # 前の版で作った管理表（説明がない）にも足す。人が見出し・行に付けたコメントは残す
+        self.collect()
+        wb = load_workbook(self.mpath)
+        ws = wb["管理表"]
+        for c in ws[1]:
+            c.comment = None
+            if c.value == "備考":
+                c.comment = Comment("自分のメモ", "人")
+        ws["H2"].comment = Comment("行のメモ", "人")
+        wb.save(self.mpath)
+        code, out = run("report", "-d", self.dfile)
+        self.assertEqual(code, 0, out)
+        got = self.header_comments()
+        self.assertEqual(got["備考"], "自分のメモ")
+        self.assertEqual(got["指摘展開"], HEADER_HELP["st_share"])
+        self.assertEqual(len(got), len(HEADER_HELP))
+        self.assertEqual(load_workbook(self.mpath)["管理表"]["H2"].comment.text, "行のメモ")
 
     def test_old_conditional_fills_are_repaired(self):
         # 前の版で作った管理表（塗りが fgColor だけ）は、保存し直すと bgColor が補われる。条件は増えない
