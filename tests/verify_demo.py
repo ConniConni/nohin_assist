@@ -2,7 +2,7 @@
 
     python -m tests.verify_demo                         # demo/ の管理表を照合して ○/× を表示（collect のあと）
     python -m tests.verify_demo --stage deliver         # deliver（overwrite）のあとの状態を照合
-    python -m tests.verify_demo demo --markdown docs/デモ正誤表.md   # 正誤表を Markdown で書き出す
+    python -m tests.verify_demo demo --markdown docs/5_開発者向け/デモ正誤表.md   # 正誤表を Markdown で書き出す
 
 正誤表（CASES / EXPECTED_ISSUES / EXPECTED_TOTALS / DELIVER_CASES / EXPECTED_COPIED）は
 tests/dummy.py の make_demo() と対応させる。
@@ -342,7 +342,7 @@ def to_markdown(results: list[Result] | None = None) -> str:
         "`python -m tests.dummy demo` で作るダミー3案件に仕込んだ内容と、期待する判定結果の一覧。",
         "実際の出力との突き合わせは `python -m tests.verify_demo` で行う（各行に ○/× が出る）。",
         "",
-        "> このファイルは `python -m tests.verify_demo demo --markdown docs/デモ正誤表.md` で生成している。",
+        "> このファイルは `python -m tests.verify_demo demo --markdown docs/5_開発者向け/デモ正誤表.md` で生成している。",
         "> 内容を変えるときは `tests/verify_demo.py` の CASES と `tests/dummy.py` を直してから再生成する。",
         "",
         "ステータスの並び: 指摘展開 / 自社捺印 / 取引先送付 / 取引先捺印 / 納品コピー",

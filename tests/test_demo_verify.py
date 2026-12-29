@@ -51,9 +51,9 @@ class DemoVerifyTest(unittest.TestCase):
         self.assertIn("T-1", ng)
 
     def test_markdown_is_up_to_date(self):
-        doc = ROOT / "docs" / "デモ正誤表.md"
+        doc = ROOT / "docs" / "5_開発者向け" / "デモ正誤表.md"
         self.assertEqual(doc.read_text(encoding="utf-8"), to_markdown(),
-                         "docs/デモ正誤表.md が古い: python -m tests.verify_demo demo --markdown docs/デモ正誤表.md で再生成する")
+                         "docs/5_開発者向け/デモ正誤表.md が古い: python -m tests.verify_demo demo --markdown docs/5_開発者向け/デモ正誤表.md で再生成する")
 
 
 if __name__ == "__main__":

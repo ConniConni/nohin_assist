@@ -1,4 +1,4 @@
-"""設定ファイルの項目名の検証と、config.toml の見本と、見本に載せていない設定の一覧（docs/設定項目の一覧.md）が、コードの既定値と合っているか。"""
+"""設定ファイルの項目名の検証と、config.toml の見本と、見本に載せていない設定の一覧（docs/1_準備/設定項目の一覧.md）が、コードの既定値と合っているか。"""
 
 import re
 import tempfile
@@ -12,7 +12,7 @@ from nohin.config import (ConfigError, DocStampConfig, ExchangeConfig, ReviewTab
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE = ROOT / "config.example.toml"
-LISTING = ROOT / "docs" / "設定項目の一覧.md"
+LISTING = ROOT / "docs" / "1_準備" / "設定項目の一覧.md"
 SECTIONS = {"exchange": ExchangeConfig(), "stamp_image": StampImageConfig(), "review_table": ReviewTableConfig(),
             "doc_stamp": DocStampConfig()}
 

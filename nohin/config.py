@@ -100,7 +100,7 @@ RETURN_MODES = (RETURN_SAME_NAME, RETURN_DIR)
 
 @dataclass(frozen=True)
 class ExchangeConfig:
-    """③ Teams 経由の受け渡しの設定。前提は docs/使い方.md の「Teams 経由の受け渡しの前提」。"""
+    """③ Teams 経由の受け渡しの設定。前提は docs/2_納品作業/使い方.md の「Teams 経由の受け渡しの前提」。"""
     return_mode: str = RETURN_SAME_NAME
     return_dir: str = "返却"
     settle_minutes: int = 2  # Teams 側の更新からこの分数が経つまでは、同期中とみなして取り込まない

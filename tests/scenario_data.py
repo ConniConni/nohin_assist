@@ -1,12 +1,12 @@
 """シナリオテスト用のデータを作る（自動テストと、会社 PC での手順書の両方で使う）。
 
     python -m tests.scenario_data scenario                     # scenario/ に実際に近い納品（standard）を作る
-    python -m tests.scenario_data scenario --pattern basic     # ほかのパターン（docs/シナリオテスト.md のデータパターン）
+    python -m tests.scenario_data scenario --pattern basic     # ほかのパターン（docs/5_開発者向け/シナリオテスト.md のデータパターン）
     python -m tests.scenario_data scenario --partner-return    # 送ったファイルを、取引先が押して返したことにする
 
 デモ（tests/dummy.py の make_demo）は判定の例外を集めたデータで、通しでは「完了」にならない。
 こちらは、規則どおりで、納品1回分を最後（report の「判定: 完了」）まで通せるデータにする。
-データパターンの一覧は docs/シナリオテスト.md にある。
+データパターンの一覧は docs/5_開発者向け/シナリオテスト.md にある。
 
 standard（make_standard）: 3案件・アイテム混在・工程は案件ごと・レビュー複数回（下の STANDARD を参照）。
 basic（make_scenario）: 小さな1案件。そのシナリオで見ることだけを速く流す。
@@ -212,7 +212,7 @@ def make_standard(out: Path, *, missing: bool = False) -> Path:
     """実際に近い納品（3案件・アイテム混在・工程は案件ごと・レビュー複数回）を out に作り直す。
 
     実際の構成に合わせて、納品先は <発注>\\<工程>（アイテムをまとめる）、顧客の Teams は <四半期>\\<案件>\\<アイテム> にする
-    （docs/使い方.md「納品先・Teams のフォルダの書き方」の例）。
+    （docs/2_納品作業/使い方.md「納品先・Teams のフォルダの書き方」の例）。
     missing: 「よくある不足」（MISSING のファイル）を置かない。
     """
     if out.exists():

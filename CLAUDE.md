@@ -39,4 +39,4 @@
 ## テスト
 
 - 変更後は `python3 -m unittest discover -s tests -t .` を実行する。
-- ダミーに仕込む内容や判定ルールを変えたときは、`tests/verify_demo.py` の期待結果を直し、`python3 -m tests.verify_demo demo --markdown docs/デモ正誤表.md` で正誤表を作り直す。
+- ダミーに仕込む内容や判定ルールを変えたときは、`tests/verify_demo.py` の期待結果を直し、`python3 -m tests.verify_demo demo --markdown docs/5_開発者向け/デモ正誤表.md` で正誤表を作り直す。
